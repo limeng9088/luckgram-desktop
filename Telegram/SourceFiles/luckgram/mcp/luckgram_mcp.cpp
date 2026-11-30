@@ -271,7 +271,7 @@ void ResolveUser(
 			resolved(result);
 		}).fail([=](const MTP::Error &error) {
 			failed(error);
-		}).send();
+		}).handleFloodErrors().send();
 	} else {
 		session->api().request(MTPcontacts_ResolvePhone(
 			MTP_string(phone)
@@ -279,7 +279,7 @@ void ResolveUser(
 			resolved(result);
 		}).fail([=](const MTP::Error &error) {
 			failed(error);
-		}).send();
+		}).handleFloodErrors().send();
 	}
 }
 
@@ -343,7 +343,7 @@ void AddFriend(
 			done(std::move(result));
 		}).fail([=](const MTP::Error &error) {
 			done(ServerError(error));
-		}).send();
+		}).handleFloodErrors().send();
 	});
 }
 
@@ -374,7 +374,7 @@ void RemoveFriend(
 			done(std::move(result));
 		}).fail([=](const MTP::Error &error) {
 			done(ServerError(error));
-		}).send();
+		}).handleFloodErrors().send();
 	});
 }
 
@@ -423,7 +423,7 @@ void ResolveChat(
 		}
 	}).fail([=](const MTP::Error &error) {
 		done(nullptr, ServerError(error));
-	}).send();
+	}).handleFloodErrors().send();
 }
 
 [[nodiscard]] QString MediaKind(const MTPMessageMedia &media) {
@@ -536,7 +536,7 @@ void GetMessages(
 			});
 		}).fail([=](const MTP::Error &error) {
 			done(ServerError(error));
-		}).send();
+		}).handleFloodErrors().send();
 	});
 }
 
@@ -670,7 +670,7 @@ void JoinByInvite(
 		} else {
 			done(ServerError(error));
 		}
-	}).send();
+	}).handleFloodErrors().send();
 }
 
 // "Joining" a bot: /start, through the app's normal sending.
@@ -748,7 +748,7 @@ void JoinChat(
 				return;
 			}
 			done(ServerError(error));
-		}).send();
+		}).handleFloodErrors().send();
 	});
 }
 
@@ -788,7 +788,7 @@ void LeaveChat(
 			done(std::move(result));
 		}).fail([=](const MTP::Error &error) {
 			done(ServerError(error));
-		}).send();
+		}).handleFloodErrors().send();
 	});
 }
 
@@ -805,7 +805,6 @@ void CreateGroup(
 		MTPstring(), // address
 		MTPint() // ttl_period
 	)).done([=](const MTPUpdates &updates) {
-		session->api().applyUpdates(updates);
 		const auto chats = updates.match([](const MTPDupdates &data) {
 			return &data.vchats().v;
 		}, [](const MTPDupdatesCombined &data) {
@@ -813,6 +812,12 @@ void CreateGroup(
 		}, [](const auto &) {
 			return (const QVector<MTPChat>*)nullptr;
 		});
+		// The updates themselves may wait for a gap to be filled: the group
+		// is known right away only if it is added here.
+		if (chats) {
+			session->data().processChats(MTP_vector<MTPChat>(*chats));
+		}
+		session->api().applyUpdates(updates);
 		const auto created = (chats
 			&& !chats->isEmpty()
 			&& chats->front().type() == mtpc_channel)
@@ -832,7 +837,7 @@ void CreateGroup(
 		done(std::move(outcome));
 	}).fail([=](const MTP::Error &error) {
 		done(ServerError(error));
-	}).send();
+	}).handleFloodErrors().send();
 }
 
 void AddGroupMemberTo(
@@ -871,12 +876,12 @@ void AddGroupMemberTo(
 			chat->inputChat(),
 			user->inputUser(),
 			MTP_int(0) // Earlier messages are not forwarded.
-		)).done(invited).fail(failed).send();
+		)).done(invited).fail(failed).handleFloodErrors().send();
 	} else if (const auto channel = peer->asChannel()) {
 		session->api().request(MTPchannels_InviteToChannel(
 			channel->inputChannel(),
 			MTP_vector<MTPInputUser>(1, user->inputUser())
-		)).done(invited).fail(failed).send();
+		)).done(invited).fail(failed).handleFloodErrors().send();
 	} else {
 		done(Failed("This is not a group."));
 	}
@@ -960,7 +965,7 @@ void UpdateProfile(
 		done(std::move(outcome));
 	}).fail([=](const MTP::Error &error) {
 		done(ServerError(error));
-	}).send();
+	}).handleFloodErrors().send();
 }
 
 // Skill "proxy". The proxy setting belongs to the app, not to an account.

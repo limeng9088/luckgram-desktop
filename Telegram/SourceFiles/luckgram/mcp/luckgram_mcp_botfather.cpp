@@ -408,7 +408,7 @@ void Press(const std::shared_ptr<Run> &run, not_null<PeerData*> peer) {
 			} else {
 				Finish(run, Failed(u"Telegram refused: "_q + error.type()));
 			}
-		}).send();
+		}).handleFloodErrors().send();
 	} else if (found->type == Button::Type::Default) {
 		// A button of the keyboard under the input field: its text is sent,
 		// under the same rule as a typed line.
@@ -471,7 +471,7 @@ void Read(const std::shared_ptr<Run> &run, not_null<PeerData*> peer) {
 		Finish(run, std::move(outcome));
 	}).fail([=](const MTP::Error &error) {
 		Finish(run, Failed(u"Telegram refused: "_q + error.type()));
-	}).send();
+	}).handleFloodErrors().send();
 }
 
 void Start(const std::shared_ptr<Run> &run, not_null<PeerData*> peer) {
@@ -546,7 +546,7 @@ void RunBotFather(
 			}
 		}).fail([=](const MTP::Error &error) {
 			Finish(run, Failed(u"Telegram refused: "_q + error.type()));
-		}).send();
+		}).handleFloodErrors().send();
 	});
 }
 
