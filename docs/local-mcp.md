@@ -52,6 +52,8 @@ Skill 工具都有可选参数 `account`（`list_accounts` 里的 `id`），不�
 | 管理会话 `chats_manage` | `mark_chat_read` | `account`、`chat` | `chat_id`、`chat_name`、`was_unread`。每账号每小时 60 次、每天 500 次 |
 | 群组和频道 `groups` | `join_chat` | `account`、`chat`（公开用户名、`https://t.me/名字` 链接、`https://t.me/+…` 邀请链接，或 `list_chats` 的 `id`）。`chat` 是机器人时发送 `/start` 启动它 | `joined`、`already_member`；机器人返回 `started`（`/start` 已排队发送；账号屏蔽了该机器人时不会送达）；需要管理员审批的群返回 `requested`。每账号每小时 5 次、每天 20 次 |
 | 群组和频道 `groups` | `leave_chat` | `account`、`chat` | `left`、`was_member`。只支持超级群和频道，自己创建的不能用它退出。每账号每小时 10 次、每天 30 次 |
+| 建群和拉人 `groups_manage` | `create_group` | `account`、`title`（1–128 字）、`about`（≤255，可选） | `created`、`chat_id`、`chat_name`。新建的是私有超级群，没有其他成员。每账号每小时 2 次、每天 5 次 |
+| 建群和拉人 `groups_manage` | `add_group_member` | `account`、`chat`（`create_group` 的 `chat_id`、`list_chats` 的 `id` 或公开用户名）、`user`（一个用户名或用户 id） | `added`、`already_member`、`user`。只能拉机器人和该账号的好友，一次一个；对方隐私设置不允许时返回错误。每账号每小时 10 次、每天 30 次 |
 | 资料 `profile` | `update_profile` | `account`，`first_name` / `last_name` / `bio` 至少一个 | `updated`、`name`、`bio`。每账号每小时 5 次、每天 10 次 |
 | 代理 `proxy` | `list_proxies` | `account` | `mode`（`direct` 直连 / `proxy` 使用代理 / `system` 系统代理）、`proxies`（`index`、`type`、`host`、`port`、`user`、`has_password`、`selected`）。不返回密码和 MTProto 密钥 |
 | 代理 `proxy` | `add_proxy` | `account`，`link`（`tg://socks?server=…&port=…`、`tg://proxy?server=…&port=…&secret=…` 或对应的 `https://t.me/socks`、`/proxy` 链接），或者 `type`（`socks5` / `http` / `mtproto`）+ `host` + `port`（+ `user`、`password`，MTProto 用 `secret`）；`use`（默认 true，false 只保存不切换） | `added`、`index`、`used`，以及和 `list_proxies` 一样的列表。已有的代理不会重复添加。每账号每小时 20 次、每天 60 次 |
@@ -89,7 +91,7 @@ Skill 工具都有可选参数 `account`（`list_accounts` 里的 `id`），不�
 - 开启时桌面版会弹确认框。
 
 - `send_message` 交给应用自己的发送队列，和手动输入发送一样：发出去，或者在会话里显示发送失败。一次只发给一个会话，没有群发工具。
-- 「管理好友」「发消息」「管理会话」「群组和频道」「资料」「BotFather」是会改动账号的 Skill：开启时桌面版会弹确认框，确认一次后该账号不再逐次询问。
+- 「管理好友」「发消息」「管理会话」「群组和频道」「建群和拉人」「资料」「BotFather」是会改动账号的 Skill：开启时桌面版会弹确认框，确认一次后该账号不再逐次询问。
 - 频率上限按账号、按工具计数，重启后仍然有效，失败的调用也计数。超限时工具返回错误并给出还要等多少秒。上限是为了避免账号被 Telegram 限制，不能关闭。
 - Telegram 自己返回 `FLOOD_WAIT` 时，工具会把要等的秒数原样告诉调用方。
 - `list_chats` 只返回主列表（不含归档），不返回任何消息内容。`complete` 为 false 表示应用还只加载了长列表的前一部分。

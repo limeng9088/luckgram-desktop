@@ -429,6 +429,43 @@ constexpr const char *kProtocolVersions[] = {
 
 	properties = QJsonObject();
 	properties.insert(Q("account"), account);
+	properties.insert(Q("title"), Property(
+		"string",
+		"Name of the group, 1-128 characters."));
+	properties.insert(Q("about"), Property(
+		"string",
+		"Description of the group, up to 255 characters."));
+	result.push_back(Tool(
+		"create_group",
+		"Create group",
+		"Skill \"groups_manage\". Create a new private group (a "
+		"supergroup) owned by the account and return its chat_id. It has "
+		"no other members: add them with add_group_member. At most 2 an "
+		"hour and 5 a day per account.",
+		properties,
+		false));
+	properties = QJsonObject();
+	properties.insert(Q("account"), account);
+	properties.insert(Q("chat"), Property(
+		"string",
+		"The group: the chat_id from create_group, an id from list_chats "
+		"or its public username."));
+	properties.insert(Q("user"), Property(
+		"string",
+		"Who to add: the username (with or without @) or the user id of a "
+		"bot or of a friend of the account."));
+	result.push_back(Tool(
+		"add_group_member",
+		"Add bot or friend to group",
+		"Skill \"groups_manage\". Add one bot, or one friend (contact) of "
+		"the account, to a group where the account may add members. "
+		"Other people are refused: send them an invite link by hand. At "
+		"most 10 an hour and 30 a day per account.",
+		properties,
+		false));
+
+	properties = QJsonObject();
+	properties.insert(Q("account"), account);
 	properties.insert(Q("first_name"), Property(
 		"string",
 		"New first name, 1-64 characters."));
@@ -723,6 +760,9 @@ constexpr const char *kProtocolVersions[] = {
 		return kSkillChatsManage;
 	} else if (tool == Q("join_chat") || tool == Q("leave_chat")) {
 		return kSkillGroups;
+	} else if (tool == Q("create_group")
+		|| tool == Q("add_group_member")) {
+		return kSkillGroupsManage;
 	} else if (tool == Q("update_profile")) {
 		return kSkillProfile;
 	} else if (tool.startsWith(Q("botfather_"))) {
@@ -1185,9 +1225,29 @@ constexpr const char *kProtocolVersions[] = {
 		}
 		return given ? result : QJsonObject();
 	}
+	if (tool == Q("create_group")) {
+		const auto title = arguments.value(Q("title"));
+		const auto about = arguments.value(Q("about"));
+		const auto name = title.toString().simplified();
+		const auto text = about.toString().trimmed();
+		if (!title.isString() || name.isEmpty() || name.size() > 128) {
+			*error = Q("title must be a string of 1 to 128 characters.");
+			return QJsonObject();
+		} else if ((!about.isUndefined()
+			&& !about.isNull()
+			&& !about.isString())
+			|| text.size() > 255) {
+			*error = Q("about must be a string of at most 255 characters.");
+			return QJsonObject();
+		}
+		result.insert(Q("title"), name);
+		result.insert(Q("about"), text);
+		return result;
+	}
 	if (tool == Q("get_messages")
 		|| tool == Q("send_message")
 		|| tool == Q("mark_chat_read")
+		|| tool == Q("add_group_member")
 		|| tool == Q("join_chat")
 		|| tool == Q("leave_chat")) {
 		const auto send = (tool == Q("send_message"));
@@ -1233,6 +1293,37 @@ constexpr const char *kProtocolVersions[] = {
 			*error = Q("chat must be an id from list_chats, a username or "
 				"a t.me link.");
 			return QJsonObject();
+		}
+		if (tool == Q("add_group_member")) {
+			const auto user = arguments.value(Q("user"));
+			auto who = user.isString()
+				? user.toString().trimmed()
+				: user.isDouble()
+				? QString::number(quint64(std::max(user.toDouble(), 0.)))
+				: QString();
+			if (who.startsWith(QChar('@'))) {
+				who = who.mid(1);
+			}
+			auto id = !who.isEmpty();
+			auto username = (who.size() >= 4 && who.size() <= 32);
+			for (const auto ch : who) {
+				const auto code = ch.unicode();
+				const auto digit = (code >= '0' && code <= '9');
+				id = id && digit;
+				username = username && (digit
+					|| (code >= 'a' && code <= 'z')
+					|| (code >= 'A' && code <= 'Z')
+					|| (code == '_'));
+			}
+			if (id && who.toULongLong() > 0) {
+				result.insert(Q("user_id"), who);
+			} else if (username && !id) {
+				result.insert(Q("username"), who);
+			} else {
+				*error = Q("user must be one username or user id.");
+				return QJsonObject();
+			}
+			return result;
 		}
 		if (!send && !read) {
 			return result;
@@ -1880,6 +1971,15 @@ const std::vector<SkillInfo> &Skills() {
 			true,
 		},
 		{
+			kSkillGroupsManage,
+			"建群和拉人",
+			"Create groups, add members",
+			"以该账号新建群组，把机器人或好友拉进群，有频率上限",
+			"Create groups as this account, add bots and friends to groups; "
+			"rate limited",
+			true,
+		},
+		{
 			kSkillProfile,
 			"资料",
 			"Profile",
@@ -2092,6 +2192,10 @@ RateLimit LimitOf(const QString &tool) {
 	} else if (tool == Q("join_chat")) {
 		return { 5, 20 };
 	} else if (tool == Q("leave_chat")) {
+		return { 10, 30 };
+	} else if (tool == Q("create_group")) {
+		return { 2, 5 };
+	} else if (tool == Q("add_group_member")) {
 		return { 10, 30 };
 	} else if (tool == Q("update_profile")) {
 		return { 5, 10 };
