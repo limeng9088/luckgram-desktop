@@ -13,6 +13,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "core/core_settings.h"
 #include "core/core_settings_proxy.h"
 #include "data/data_channel.h"
+#include "data/data_chat.h"
 #include "data/data_chat_participant_status.h"
 #include "data/data_histories.h"
 #include "data/data_peer.h"
@@ -791,6 +792,141 @@ void LeaveChat(
 	});
 }
 
+// Skill "groups_manage".
+void CreateGroup(
+		not_null<Main::Session*> session,
+		const QJsonObject &arguments,
+		ToolDone done) {
+	session->api().request(MTPchannels_CreateChannel(
+		MTP_flags(MTPchannels_CreateChannel::Flag::f_megagroup),
+		MTP_string(arguments.value(u"title"_q).toString()),
+		MTP_string(arguments.value(u"about"_q).toString()),
+		MTPInputGeoPoint(), // geo_point
+		MTPstring(), // address
+		MTPint() // ttl_period
+	)).done([=](const MTPUpdates &updates) {
+		session->api().applyUpdates(updates);
+		const auto chats = updates.match([](const MTPDupdates &data) {
+			return &data.vchats().v;
+		}, [](const MTPDupdatesCombined &data) {
+			return &data.vchats().v;
+		}, [](const auto &) {
+			return (const QVector<MTPChat>*)nullptr;
+		});
+		const auto created = (chats
+			&& !chats->isEmpty()
+			&& chats->front().type() == mtpc_channel)
+			? session->data().channelLoaded(
+				ChannelId(chats->front().c_channel().vid()))
+			: nullptr;
+		if (!created) {
+			// Made, but not told which one it is: not a reason to retry.
+			done(Failed(
+				"The group was created, but Telegram did not say its id. "
+				"Find it with list_chats, do not create it again."));
+			return;
+		}
+		auto outcome = ToolOutcome();
+		outcome.value = ChatJson(created);
+		outcome.value.insert(u"created"_q, true);
+		done(std::move(outcome));
+	}).fail([=](const MTP::Error &error) {
+		done(ServerError(error));
+	}).send();
+}
+
+void AddGroupMemberTo(
+		not_null<Main::Session*> session,
+		not_null<PeerData*> peer,
+		not_null<UserData*> user,
+		ToolDone done) {
+	const auto finish = [=](bool added) {
+		auto outcome = ToolOutcome();
+		outcome.value = ChatJson(peer);
+		outcome.value.insert(u"added"_q, added);
+		outcome.value.insert(u"already_member"_q, !added);
+		outcome.value.insert(u"user"_q, UserJson(user));
+		done(std::move(outcome));
+	};
+	const auto invited = [=](const MTPmessages_InvitedUsers &result) {
+		const auto &data = result.data();
+		session->api().applyUpdates(data.vupdates());
+		if (!data.vmissing_invitees().v.isEmpty()) {
+			done(Failed(
+				"This user's privacy settings do not let the account add "
+				"them. Do not retry; they can join by an invite link."));
+			return;
+		}
+		finish(true);
+	};
+	const auto failed = [=](const MTP::Error &error) {
+		if (error.type() == u"USER_ALREADY_PARTICIPANT"_q) {
+			finish(false);
+		} else {
+			done(ServerError(error));
+		}
+	};
+	if (const auto chat = peer->asChat()) {
+		session->api().request(MTPmessages_AddChatUser(
+			chat->inputChat(),
+			user->inputUser(),
+			MTP_int(0) // Earlier messages are not forwarded.
+		)).done(invited).fail(failed).send();
+	} else if (const auto channel = peer->asChannel()) {
+		session->api().request(MTPchannels_InviteToChannel(
+			channel->inputChannel(),
+			MTP_vector<MTPInputUser>(1, user->inputUser())
+		)).done(invited).fail(failed).send();
+	} else {
+		done(Failed("This is not a group."));
+	}
+}
+
+void AddGroupMember(
+		not_null<Main::Session*> session,
+		const QJsonObject &arguments,
+		ToolDone done) {
+	ResolveChat(session, arguments, [=](PeerData *peer, ToolOutcome failure) {
+		if (!peer) {
+			done(std::move(failure));
+			return;
+		}
+		const auto chat = peer->asChat();
+		const auto channel = peer->asChannel();
+		if (!chat && !(channel && channel->isMegagroup())) {
+			done(Failed("This is not a group."));
+			return;
+		} else if (chat && chat->isDeactivated()) {
+			done(Failed(
+				"This group is closed or became a supergroup. Take the new "
+				"id from list_chats."));
+			return;
+		} else if (chat ? !chat->canAddMembers() : !channel->canAddMembers()) {
+			done(Failed("The account may not add members to this group."));
+			return;
+		}
+		ResolveUser(session, arguments, [=](
+				UserData *user,
+				ToolOutcome failure) {
+			if (!user) {
+				done(std::move(failure));
+			} else if (user->isSelf()) {
+				done(Failed("This is the account itself."));
+			} else if (!user->isBot() && !user->isContact()) {
+				// Pulling strangers into groups is what gets accounts
+				// restricted.
+				done(Failed(
+					"Only bots and friends of the account can be added. "
+					"Others can join by an invite link."));
+			} else if (user->isBot() && user->botInfo->cantJoinGroups) {
+				done(Failed("This bot does not join groups."));
+			} else {
+				AddGroupMemberTo(session, peer, user, done);
+			}
+		});
+	});
+}
+
 // Skill "profile".
 void UpdateProfile(
 		not_null<Main::Session*> session,
@@ -1085,6 +1221,10 @@ void UpdateProfile(
 			JoinChat(session, arguments, std::move(done));
 		} else if (tool == u"leave_chat"_q) {
 			LeaveChat(session, arguments, std::move(done));
+		} else if (tool == u"create_group"_q) {
+			CreateGroup(session, arguments, std::move(done));
+		} else if (tool == u"add_group_member"_q) {
+			AddGroupMember(session, arguments, std::move(done));
 		} else if (tool == u"update_profile"_q) {
 			UpdateProfile(session, arguments, std::move(done));
 		} else if (tool.startsWith(u"botfather_"_q)) {

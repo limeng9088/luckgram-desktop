@@ -376,6 +376,8 @@ LUCKGRAM_TEST(McpInitializeAndToolsList) {
 		S("mark_chat_read"),
 		S("join_chat"),
 		S("leave_chat"),
+		S("create_group"),
+		S("add_group_member"),
 		S("update_profile"),
 		S("list_proxies"),
 		S("add_proxy"),
@@ -704,7 +706,7 @@ LUCKGRAM_TEST(McpSkillLockedAndLate) {
 }
 
 LUCKGRAM_TEST(McpSkillRegistry) {
-	LG_EQUAL(int(Skills().size()), 10);
+	LG_EQUAL(int(Skills().size()), 11);
 	LG_CHECK(!Skills()[0].write);
 	LG_CHECK(Skills()[1].write); // friends_manage asks before it goes on.
 	LG_EQUAL(
@@ -1081,6 +1083,74 @@ LUCKGRAM_TEST(McpGroupsProfileAndReadArguments) {
 		// "botfather" changes things too: bots are made and deleted.
 		LG_EQUAL(skill.write, !read);
 	}
+}
+
+LUCKGRAM_TEST(McpGroupsManageSkill) {
+	auto fake = Fake();
+	fake.enabled = { S("groups_manage/111") };
+	ToolReply(fake, "create_group", R"({"title":"  Ops   alerts ","about":" x "})");
+	LG_EQUAL(fake.calledTool, S("create_group"));
+	LG_EQUAL(fake.calledArguments.value(S("title")).toString(), S("Ops alerts"));
+	LG_EQUAL(fake.calledArguments.value(S("about")).toString(), S("x"));
+	ToolReply(
+		fake,
+		"add_group_member",
+		R"({"chat":"7000000000009","user":"@some_bot"})");
+	LG_EQUAL(fake.calledTool, S("add_group_member"));
+	LG_EQUAL(
+		fake.calledArguments.value(S("chat_id")).toString(),
+		S("7000000000009"));
+	LG_EQUAL(
+		fake.calledArguments.value(S("username")).toString(),
+		S("some_bot"));
+	LG_EQUAL(int(fake.calledArguments.size()), 2);
+	ToolReply(
+		fake,
+		"add_group_member",
+		R"({"chat":"@some_group","user":"8799000111"})");
+	LG_EQUAL(
+		fake.calledArguments.value(S("chat_username")).toString(),
+		S("some_group"));
+	LG_EQUAL(
+		fake.calledArguments.value(S("user_id")).toString(),
+		S("8799000111"));
+
+	const auto before = fake.calls;
+	const auto bad = [&](const char *tool, const QByteArray &arguments) {
+		LG_CHECK(!ErrorText(
+			ToolReply(fake, tool, arguments.constData())).isEmpty());
+	};
+	bad("create_group", "{}");
+	bad("create_group", R"({"title":"   "})");
+	bad("create_group", R"({"title":5})");
+	bad("create_group", R"({"title":"a","about":5})");
+	bad("create_group", R"({"title":")" + QByteArray(129, 'a') + "\"}");
+	bad(
+		"create_group",
+		R"({"title":"a","about":")" + QByteArray(256, 'a') + "\"}");
+	bad("add_group_member", R"({"user":"some_bot"})");
+	bad("add_group_member", R"({"chat":"durov"})");
+	bad("add_group_member", R"({"chat":"durov","user":""})");
+	bad("add_group_member", R"({"chat":"durov","user":"a b,c d"})");
+	bad("add_group_member", R"({"chat":"durov","user":["some_bot"]})");
+	bad(
+		"add_group_member",
+		R"({"chat":"https://t.me/+AbCd_123-xyz","user":"some_bot"})");
+	LG_EQUAL(fake.calls, before);
+
+	// Joining groups does not include making them.
+	auto other = Fake();
+	other.enabled = { S("groups/111") };
+	for (const auto tool : { "create_group", "add_group_member" }) {
+		LG_CHECK(ErrorText(ToolReply(
+			other,
+			tool,
+			R"({"title":"a","chat":"durov","user":"some_bot"})")).contains(
+				S("groups_manage")));
+		LG_CHECK(LimitOf(S(tool)).perHour > 0);
+		LG_CHECK(LimitOf(S(tool)).perDay >= LimitOf(S(tool)).perHour);
+	}
+	LG_EQUAL(other.calls, 0);
 }
 
 LUCKGRAM_TEST(McpProxySkill) {

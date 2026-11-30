@@ -53,6 +53,7 @@ inline constexpr auto kSkillMessages = "messages";
 inline constexpr auto kSkillMessagesSend = "messages_send";
 inline constexpr auto kSkillChatsManage = "chats_manage";
 inline constexpr auto kSkillGroups = "groups";
+inline constexpr auto kSkillGroupsManage = "groups_manage";
 inline constexpr auto kSkillProfile = "profile";
 inline constexpr auto kSkillBotFather = "botfather";
 inline constexpr auto kSkillProxy = "proxy";
