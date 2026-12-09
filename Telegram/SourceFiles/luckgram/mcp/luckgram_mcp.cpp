@@ -932,6 +932,63 @@ void AddGroupMember(
 	});
 }
 
+void GetInviteLink(
+		not_null<Main::Session*> session,
+		const QJsonObject &arguments,
+		ToolDone done) {
+	ResolveChat(session, arguments, [=](PeerData *peer, ToolOutcome failure) {
+		if (!peer) {
+			done(std::move(failure));
+			return;
+		}
+		const auto chat = peer->asChat();
+		const auto channel = peer->asChannel();
+		if (!chat && !(channel && channel->isMegagroup())) {
+			done(Failed("This is not a group."));
+			return;
+		} else if (chat && chat->isDeactivated()) {
+			done(Failed(
+				"This group is closed or became a supergroup. Take the new "
+				"id from list_chats."));
+			return;
+		} else if (chat
+			? !chat->canHaveInviteLink()
+			: !channel->canHaveInviteLink()) {
+			done(Failed(
+				"The account may not invite people to this group by link."));
+			return;
+		}
+		const auto finish = [=](const QString &link, bool created) {
+			auto outcome = ToolOutcome();
+			outcome.value = ChatJson(peer);
+			outcome.value.insert(u"link"_q, link);
+			outcome.value.insert(u"created"_q, created);
+			done(std::move(outcome));
+		};
+		const auto known = chat ? chat->inviteLink() : channel->inviteLink();
+		if (!known.isEmpty()) {
+			finish(known, false);
+			return;
+		}
+		session->api().request(MTPmessages_ExportChatInvite(
+			MTP_flags(0),
+			peer->input(),
+			MTPint(), // expire_date
+			MTPint(), // usage_limit
+			MTPstring(), // title
+			MTPStarsSubscriptionPricing()
+		)).done([=](const MTPExportedChatInvite &result) {
+			result.match([&](const MTPDchatInviteExported &data) {
+				finish(qs(data.vlink()), true);
+			}, [&](const MTPDchatInvitePublicJoinRequests &) {
+				done(Failed("Telegram did not make an invite link."));
+			});
+		}).fail([=](const MTP::Error &error) {
+			done(ServerError(error));
+		}).handleFloodErrors().send();
+	});
+}
+
 // Skill "profile".
 void UpdateProfile(
 		not_null<Main::Session*> session,
@@ -1230,6 +1287,8 @@ void UpdateProfile(
 			CreateGroup(session, arguments, std::move(done));
 		} else if (tool == u"add_group_member"_q) {
 			AddGroupMember(session, arguments, std::move(done));
+		} else if (tool == u"get_invite_link"_q) {
+			GetInviteLink(session, arguments, std::move(done));
 		} else if (tool == u"update_profile"_q) {
 			UpdateProfile(session, arguments, std::move(done));
 		} else if (tool.startsWith(u"botfather_"_q)) {

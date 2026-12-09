@@ -54,6 +54,7 @@ Skill 工具都有可选参数 `account`（`list_accounts` 里的 `id`），不�
 | 群组和频道 `groups` | `leave_chat` | `account`、`chat` | `left`、`was_member`。只支持超级群和频道，自己创建的不能用它退出。每账号每小时 10 次、每天 30 次 |
 | 建群和拉人 `groups_manage` | `create_group` | `account`、`title`（1–128 字）、`about`（≤255，可选） | `created`、`chat_id`、`chat_name`。新建的是私有超级群，没有其他成员。每账号每小时 2 次、每天 5 次 |
 | 建群和拉人 `groups_manage` | `add_group_member` | `account`、`chat`（`create_group` 的 `chat_id`、`list_chats` 的 `id` 或公开用户名）、`user`（一个用户名或用户 id） | `added`、`already_member`、`user`。只能拉机器人和该账号的好友，一次一个；对方隐私设置不允许时返回错误。每账号每小时 10 次、每天 30 次 |
+| 建群和拉人 `groups_manage` | `get_invite_link` | `account`、`chat`（`create_group` 的 `chat_id`、`list_chats` 的 `id` 或公开用户名） | `link`、`created`、`chat_id`、`chat_name`。群已有主链接时直接返回，没有就新建一条；拿到链接的人都能进群（`join_chat` 也接受）。账号须是群主或有邀请权限的管理员。每账号每小时 20 次、每天 60 次 |
 | 资料 `profile` | `update_profile` | `account`，`first_name` / `last_name` / `bio` 至少一个 | `updated`、`name`、`bio`。每账号每小时 5 次、每天 10 次 |
 | 代理 `proxy` | `list_proxies` | `account` | `mode`（`direct` 直连 / `proxy` 使用代理 / `system` 系统代理）、`proxies`（`index`、`type`、`host`、`port`、`user`、`has_password`、`selected`）。不返回密码和 MTProto 密钥 |
 | 代理 `proxy` | `add_proxy` | `account`，`link`（`tg://socks?server=…&port=…`、`tg://proxy?server=…&port=…&secret=…` 或对应的 `https://t.me/socks`、`/proxy` 链接），或者 `type`（`socks5` / `http` / `mtproto`）+ `host` + `port`（+ `user`、`password`，MTProto 用 `secret`）；`use`（默认 true，false 只保存不切换） | `added`、`index`、`used`，以及和 `list_proxies` 一样的列表。已有的代理不会重复添加。每账号每小时 20 次、每天 60 次 |
