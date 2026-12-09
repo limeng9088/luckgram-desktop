@@ -463,6 +463,22 @@ constexpr const char *kProtocolVersions[] = {
 		"most 10 an hour and 30 a day per account.",
 		properties,
 		false));
+	properties = QJsonObject();
+	properties.insert(Q("account"), account);
+	properties.insert(Q("chat"), Property(
+		"string",
+		"The group: the chat_id from create_group, an id from list_chats "
+		"or its public username."));
+	result.push_back(Tool(
+		"get_invite_link",
+		"Get group invite link",
+		"Skill \"groups_manage\". The invite link of a group where the "
+		"account may invite people by link (its owner or an admin with "
+		"that right): the main link if the group has one, otherwise a new "
+		"one is made. Anyone with the link can join, also with join_chat. "
+		"At most 20 an hour and 60 a day per account.",
+		properties,
+		false));
 
 	properties = QJsonObject();
 	properties.insert(Q("account"), account);
@@ -761,7 +777,8 @@ constexpr const char *kProtocolVersions[] = {
 	} else if (tool == Q("join_chat") || tool == Q("leave_chat")) {
 		return kSkillGroups;
 	} else if (tool == Q("create_group")
-		|| tool == Q("add_group_member")) {
+		|| tool == Q("add_group_member")
+		|| tool == Q("get_invite_link")) {
 		return kSkillGroupsManage;
 	} else if (tool == Q("update_profile")) {
 		return kSkillProfile;
@@ -1248,6 +1265,7 @@ constexpr const char *kProtocolVersions[] = {
 		|| tool == Q("send_message")
 		|| tool == Q("mark_chat_read")
 		|| tool == Q("add_group_member")
+		|| tool == Q("get_invite_link")
 		|| tool == Q("join_chat")
 		|| tool == Q("leave_chat")) {
 		const auto send = (tool == Q("send_message"));
@@ -2197,6 +2215,8 @@ RateLimit LimitOf(const QString &tool) {
 		return { 2, 5 };
 	} else if (tool == Q("add_group_member")) {
 		return { 10, 30 };
+	} else if (tool == Q("get_invite_link")) {
+		return { 20, 60 };
 	} else if (tool == Q("update_profile")) {
 		return { 5, 10 };
 	} else if (tool == Q("add_proxy")

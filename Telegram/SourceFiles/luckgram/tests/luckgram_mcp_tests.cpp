@@ -378,6 +378,7 @@ LUCKGRAM_TEST(McpInitializeAndToolsList) {
 		S("leave_chat"),
 		S("create_group"),
 		S("add_group_member"),
+		S("get_invite_link"),
 		S("update_profile"),
 		S("list_proxies"),
 		S("add_proxy"),
@@ -1136,7 +1137,15 @@ LUCKGRAM_TEST(McpGroupsManageSkill) {
 	bad(
 		"add_group_member",
 		R"({"chat":"https://t.me/+AbCd_123-xyz","user":"some_bot"})");
+	bad("get_invite_link", "{}");
+	bad("get_invite_link", R"({"chat":"https://t.me/+AbCd_123-xyz"})");
 	LG_EQUAL(fake.calls, before);
+
+	ToolReply(fake, "get_invite_link", R"({"chat":"7000000000009"})");
+	LG_EQUAL(fake.calledTool, S("get_invite_link"));
+	LG_EQUAL(
+		fake.calledArguments.value(S("chat_id")).toString(),
+		S("7000000000009"));
 
 	// Joining groups does not include making them.
 	auto other = Fake();
