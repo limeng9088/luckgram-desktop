@@ -5,6 +5,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 */
 #include "luckgram/mcp/luckgram_mcp_cloud_client.h"
 
+#include <QtCore/QJsonDocument>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
@@ -20,6 +21,10 @@ constexpr auto kPollTimeoutMs = 45 * 1000;
 // Answers that could not be handed in are kept for the next poll, not
 // forever: the relay gave up on their calls after 40 s anyway.
 constexpr auto kMaxKeptResults = 64;
+// The relay refuses a poll over 512 KiB, so the answers of one poll stay
+// well under it; the rest go with the next one, sent right after.
+constexpr auto kMaxSentBytes = 320 * 1024;
+constexpr auto kTooLargeStatus = 413;
 constexpr auto kMaxReplyBytes = 1024 * 1024;
 
 } // namespace
@@ -105,7 +110,21 @@ void CloudClient::poll() {
 		return;
 	}
 	const auto generation = ++_generation;
-	const auto sent = std::exchange(_results, {});
+	auto count = 0;
+	auto bytes = qsizetype(0);
+	for (const auto &result : _results) {
+		const auto size = QJsonDocument(result.response).toJson(
+			QJsonDocument::Compact).size();
+		if (count && bytes + size > kMaxSentBytes) {
+			break;
+		}
+		bytes += size;
+		++count;
+	}
+	const auto sent = std::vector<CloudResult>(
+		_results.begin(),
+		_results.begin() + count);
+	_results.erase(_results.begin(), _results.begin() + count);
 	const auto host = _host;
 	auto request = QNetworkRequest(QUrl(
 		CloudHostUrl(host) + QString::fromLatin1(kCloudPollPath)));
@@ -131,7 +150,10 @@ void CloudClient::poll() {
 		const auto latest = (generation == _generation);
 		if (!ok) {
 			// The answers go again with the next poll, before newer ones.
-			if (_running && !sent.empty()) {
+			// Not those the relay calls too large: they would be refused
+			// every time and no poll would get through again. Their
+			// callers get the relay's "no answer in time".
+			if (_running && !sent.empty() && status != kTooLargeStatus) {
 				auto kept = sent;
 				kept.insert(kept.end(), _results.begin(), _results.end());
 				if (int(kept.size()) > kMaxKeptResults) {
