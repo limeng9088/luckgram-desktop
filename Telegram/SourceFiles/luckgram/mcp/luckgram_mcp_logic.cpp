@@ -482,6 +482,42 @@ constexpr const char *kProtocolVersions[] = {
 
 	properties = QJsonObject();
 	properties.insert(Q("account"), account);
+	properties.insert(Q("query"), Property(
+		"string",
+		"What to look for in the names and usernames, 1-64 characters."));
+	properties.insert(Q("limit"), limit("At most this many, 1-100. Default 20."));
+	result.push_back(Tool(
+		"search_chats",
+		"Search public groups and channels",
+		"Skill \"search\". Telegram's own search for public groups and "
+		"channels by a word in the name or username, as the account sees "
+		"it: chat_id, chat_name, type (group, supergroup, channel), "
+		"username, members when known, and member (the account is in "
+		"it). People and bots are left out. Joins nothing. At most 30 an "
+		"hour and 200 a day per account.",
+		properties,
+		true));
+
+	properties = QJsonObject();
+	properties.insert(Q("account"), account);
+	properties.insert(Q("chat"), Property(
+		"string",
+		"The group or channel: its public username (with or without @), "
+		"a link (https://t.me/name), an invite link (https://t.me/+...) "
+		"or an id from list_chats."));
+	result.push_back(Tool(
+		"get_chat_info",
+		"Group or channel info",
+		"Skill \"search\". What one group or channel shows before "
+		"joining: chat_name, type, username, about, members, and member "
+		"(the account is in it). An invite link is only looked at, not "
+		"used: nobody joins. At most 30 an hour and 150 a day per "
+		"account.",
+		properties,
+		true));
+
+	properties = QJsonObject();
+	properties.insert(Q("account"), account);
 	properties.insert(Q("first_name"), Property(
 		"string",
 		"New first name, 1-64 characters."));
@@ -774,6 +810,8 @@ constexpr const char *kProtocolVersions[] = {
 		return kSkillMessagesSend;
 	} else if (tool == Q("mark_chat_read")) {
 		return kSkillChatsManage;
+	} else if (tool == Q("search_chats") || tool == Q("get_chat_info")) {
+		return kSkillSearch;
 	} else if (tool == Q("join_chat") || tool == Q("leave_chat")) {
 		return kSkillGroups;
 	} else if (tool == Q("create_group")
@@ -831,6 +869,21 @@ constexpr const char *kProtocolVersions[] = {
 		const QJsonObject &arguments,
 		QString *error) {
 	auto result = QJsonObject();
+	if (tool == Q("search_chats")) {
+		const auto query = arguments.value(Q("query"));
+		const auto text = query.toString().trimmed();
+		if (!query.isString() || text.isEmpty() || text.size() > 64) {
+			*error = Q("query is required: 1-64 characters to look for.");
+			return QJsonObject();
+		}
+		auto limit = 0;
+		if (!IntArgument(arguments, "limit", 20, 1, 100, &limit, error)) {
+			return QJsonObject();
+		}
+		result.insert(Q("query"), text);
+		result.insert(Q("limit"), limit);
+		return result;
+	}
 	if (tool == Q("find_user")
 		|| tool == Q("add_friend")
 		|| tool == Q("remove_friend")) {
@@ -1266,6 +1319,7 @@ constexpr const char *kProtocolVersions[] = {
 		|| tool == Q("mark_chat_read")
 		|| tool == Q("add_group_member")
 		|| tool == Q("get_invite_link")
+		|| tool == Q("get_chat_info")
 		|| tool == Q("join_chat")
 		|| tool == Q("leave_chat")) {
 		const auto send = (tool == Q("send_message"));
@@ -1280,8 +1334,9 @@ constexpr const char *kProtocolVersions[] = {
 			: QString::number(quint64(std::max(chat.toDouble(), 0.)));
 		const auto link = ParseChatLink(text);
 		if (!link.invite.isEmpty()) {
-			if (tool != Q("join_chat")) {
-				*error = Q("An invite link only works with join_chat.");
+			if (tool != Q("join_chat") && tool != Q("get_chat_info")) {
+				*error = Q("An invite link only works with join_chat and "
+					"get_chat_info.");
 				return QJsonObject();
 			}
 			result.insert(Q("chat_invite"), link.invite);
@@ -1981,6 +2036,15 @@ const std::vector<SkillInfo> &Skills() {
 			true,
 		},
 		{
+			kSkillSearch,
+			"找群",
+			"Find groups",
+			"按关键词搜索公开的群组和频道，查看群资料和邀请链接指向的群，"
+			"不会加入",
+			"Search public groups and channels by keyword, see the info of "
+			"a group or of an invite link, without joining",
+		},
+		{
 			kSkillGroups,
 			"群组和频道",
 			"Groups and channels",
@@ -2207,6 +2271,10 @@ RateLimit LimitOf(const QString &tool) {
 		return { 30, 200 };
 	} else if (tool == Q("mark_chat_read")) {
 		return { 60, 500 };
+	} else if (tool == Q("search_chats")) {
+		return { 30, 200 }; // Telegram limits searches hard too.
+	} else if (tool == Q("get_chat_info")) {
+		return { 30, 150 };
 	} else if (tool == Q("join_chat")) {
 		return { 5, 20 };
 	} else if (tool == Q("leave_chat")) {

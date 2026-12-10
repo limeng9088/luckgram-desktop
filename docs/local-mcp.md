@@ -50,6 +50,8 @@ Skill 工具都有可选参数 `account`（`list_accounts` 里的 `id`），不�
 | 读消息 `messages` | `get_messages` | `account`、`chat`（`list_chats` 的 `id` 或用户名）、`limit`（1–100，默认 20）、`before_id` | `chat_id`、`chat_name`、`messages`（从新到旧）：`id`、`date`、`from_id`、`from_name`、`out`、`text`、`attachment`、`reply_to`、`service`。不会把会话标记为已读 |
 | 发消息 `messages_send` | `send_message` | `account`、`chat`、`text`（1–4096 字，纯文本）、`reply_to`（可选） | `queued`、`chat_id`、`chat_name`。每账号每小时 30 次、每天 200 次 |
 | 管理会话 `chats_manage` | `mark_chat_read` | `account`、`chat` | `chat_id`、`chat_name`、`was_unread`。每账号每小时 60 次、每天 500 次 |
+| 找群 `search` | `search_chats` | `account`、`query`（1–64 字，在群名和用户名里找）、`limit`（1–100，默认 20） | `query`、`chats`：`chat_id`、`chat_name`、`type`（group / supergroup / channel）、`username`、`members`（已知时）、`member`（该账号是否在里面）、`verified`、`scam`。只返回公开的群组和频道，不含用户和机器人；账号已加入的排在前面。不会加入任何群。每账号每小时 30 次、每天 200 次 |
+| 找群 `search` | `get_chat_info` | `account`、`chat`（公开用户名、`https://t.me/名字` 链接、`https://t.me/+…` 邀请链接，或 `list_chats` 的 `id`） | `chat_name`、`type`、`about`、`members`、`member`，公开群另有 `chat_id`、`username`、`online`（在线人数，超级群才有）；邀请链接另有 `public`、`request_needed`（进群要管理员批准）。邀请链接只查看、不使用，不会进群。每账号每小时 30 次、每天 150 次 |
 | 群组和频道 `groups` | `join_chat` | `account`、`chat`（公开用户名、`https://t.me/名字` 链接、`https://t.me/+…` 邀请链接，或 `list_chats` 的 `id`）。`chat` 是机器人时发送 `/start` 启动它 | `joined`、`already_member`；机器人返回 `started`（`/start` 已排队发送；账号屏蔽了该机器人时不会送达）；需要管理员审批的群返回 `requested`。每账号每小时 5 次、每天 20 次 |
 | 群组和频道 `groups` | `leave_chat` | `account`、`chat` | `left`、`was_member`。只支持超级群和频道，自己创建的不能用它退出。每账号每小时 10 次、每天 30 次 |
 | 建群和拉人 `groups_manage` | `create_group` | `account`、`title`（1–128 字）、`about`（≤255，可选） | `created`、`chat_id`、`chat_name`。新建的是私有超级群，没有其他成员。每账号每小时 2 次、每天 5 次 |
