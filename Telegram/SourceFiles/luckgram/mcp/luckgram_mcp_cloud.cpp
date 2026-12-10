@@ -82,7 +82,14 @@ void Apply() {
 					.version = Version(),
 				};
 			},
-			[] { State().changes.fire({}); });
+			[] {
+				const auto &state = State();
+				if (state.client && !state.client->lastError().isEmpty()) {
+					LOG(("Luckgram MCP: cloud poll failed: %1"
+						).arg(state.client->lastError()));
+				}
+				State().changes.fire({});
+			});
 		state.client->start();
 		LOG(("Luckgram MCP: cloud on, device %1.").arg(DeviceId()));
 	} else if (!wanted && state.client) {

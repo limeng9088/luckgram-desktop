@@ -608,6 +608,186 @@ void MarkChatRead(
 	});
 }
 
+// Skill "search".
+// A group or channel as it is known without asking for its full info.
+[[nodiscard]] QJsonObject ChatInfoJson(not_null<PeerData*> peer) {
+	auto result = ChatJson(peer);
+	result.insert(u"type"_q, peer->isBroadcast()
+		? u"channel"_q
+		: peer->isMegagroup()
+		? u"supergroup"_q
+		: u"group"_q);
+	if (!peer->username().isEmpty()) {
+		result.insert(u"username"_q, peer->username());
+	}
+	if (const auto channel = peer->asChannel()) {
+		if (channel->membersCountKnown()) {
+			result.insert(u"members"_q, channel->membersCount());
+		}
+		result.insert(u"member"_q, channel->amIn());
+	} else if (const auto chat = peer->asChat()) {
+		result.insert(u"members"_q, chat->count);
+		result.insert(u"member"_q, chat->amIn());
+	}
+	if (peer->isVerified()) {
+		result.insert(u"verified"_q, true);
+	}
+	if (peer->isScam() || peer->isFake()) {
+		result.insert(u"scam"_q, true);
+	}
+	return result;
+}
+
+// Telegram's global search, groups and channels only.
+void SearchChats(
+		not_null<Main::Session*> session,
+		const QJsonObject &arguments,
+		ToolDone done) {
+	const auto query = arguments.value(u"query"_q).toString();
+	const auto limit = arguments.value(u"limit"_q).toInt();
+	const auto owner = &session->data();
+	session->api().request(MTPcontacts_Search(
+		MTP_flags(0),
+		MTP_string(query),
+		MTP_int(limit)
+	)).done([=](const MTPcontacts_Found &result) {
+		const auto &data = result.data();
+		owner->processUsers(data.vusers());
+		owner->processChats(data.vchats());
+		auto list = QJsonArray();
+		auto seen = std::vector<PeerId>();
+		const auto add = [&](const QVector<MTPPeer> &peers) {
+			for (const auto &entry : peers) {
+				const auto peerId = peerFromMTP(entry);
+				const auto peer = owner->peerLoaded(peerId);
+				if (!peer
+					|| peer->isUser()
+					|| int(list.size()) >= limit
+					|| ranges::contains(seen, peerId)) {
+					continue;
+				}
+				seen.push_back(peerId);
+				list.push_back(ChatInfoJson(peer));
+			}
+		};
+		add(data.vmy_results().v); // Those the account is in come first.
+		add(data.vresults().v);
+		auto outcome = ToolOutcome();
+		outcome.value.insert(u"query"_q, query);
+		outcome.value.insert(u"chats"_q, list);
+		done(std::move(outcome));
+	}).fail([=](const MTP::Error &error) {
+		done(ServerError(error));
+	}).handleFloodErrors().send();
+}
+
+// What an invite link leads to. Looked at, not used: nobody joins.
+void InviteInfo(
+		not_null<Main::Session*> session,
+		const QString &hash,
+		ToolDone done) {
+	const auto owner = &session->data();
+	session->api().request(MTPmessages_CheckChatInvite(
+		MTP_string(hash)
+	)).done([=](const MTPChatInvite &result) {
+		auto outcome = ToolOutcome();
+		result.match([&](const MTPDchatInvite &data) {
+			outcome.value.insert(u"chat_name"_q, qs(data.vtitle()));
+			outcome.value.insert(u"type"_q, data.is_broadcast()
+				? u"channel"_q
+				: (data.is_channel() || data.is_megagroup())
+				? u"supergroup"_q
+				: u"group"_q);
+			if (const auto about = data.vabout()) {
+				outcome.value.insert(u"about"_q, qs(*about));
+			}
+			outcome.value.insert(
+				u"members"_q,
+				data.vparticipants_count().v);
+			outcome.value.insert(u"member"_q, false);
+			outcome.value.insert(u"public"_q, data.is_public());
+			outcome.value.insert(
+				u"request_needed"_q,
+				data.is_request_needed());
+			if (data.is_verified()) {
+				outcome.value.insert(u"verified"_q, true);
+			}
+			if (data.is_scam() || data.is_fake()) {
+				outcome.value.insert(u"scam"_q, true);
+			}
+		}, [&](const MTPDchatInviteAlready &data) {
+			outcome.value = ChatInfoJson(owner->processChat(data.vchat()));
+		}, [&](const MTPDchatInvitePeek &data) {
+			outcome.value = ChatInfoJson(owner->processChat(data.vchat()));
+		});
+		done(std::move(outcome));
+	}).fail([=](const MTP::Error &error) {
+		const auto &type = error.type();
+		if (type == u"INVITE_HASH_EXPIRED"_q
+			|| type == u"INVITE_HASH_INVALID"_q
+			|| type == u"INVITE_HASH_EMPTY"_q) {
+			done(Failed("This invite link is not valid any more."));
+		} else {
+			done(ServerError(error));
+		}
+	}).handleFloodErrors().send();
+}
+
+void GetChatInfo(
+		not_null<Main::Session*> session,
+		const QJsonObject &arguments,
+		ToolDone done) {
+	const auto invite = arguments.value(u"chat_invite"_q).toString();
+	if (!invite.isEmpty()) {
+		InviteInfo(session, invite, std::move(done));
+		return;
+	}
+	ResolveChat(session, arguments, [=](PeerData *peer, ToolOutcome failure) {
+		const auto channel = peer ? peer->asChannel() : nullptr;
+		const auto chat = peer ? peer->asChat() : nullptr;
+		if (!peer) {
+			done(std::move(failure));
+			return;
+		} else if (!channel && !chat) {
+			done(Failed("This is a person or a bot, not a group or channel."));
+			return;
+		}
+		const auto owner = &session->data();
+		const auto finish = [=](const MTPmessages_ChatFull &result) {
+			const auto &data = result.data();
+			owner->processUsers(data.vusers());
+			owner->processChats(data.vchats());
+			auto outcome = ToolOutcome();
+			outcome.value = ChatInfoJson(peer);
+			data.vfull_chat().match([&](const MTPDchannelFull &full) {
+				outcome.value.insert(u"about"_q, qs(full.vabout()));
+				if (const auto count = full.vparticipants_count()) {
+					outcome.value.insert(u"members"_q, count->v);
+				}
+				if (const auto online = full.vonline_count()) {
+					outcome.value.insert(u"online"_q, online->v);
+				}
+			}, [&](const MTPDchatFull &full) {
+				outcome.value.insert(u"about"_q, qs(full.vabout()));
+			}, [](const auto &) {
+			});
+			done(std::move(outcome));
+		};
+		const auto failed = [=](const MTP::Error &error) {
+			done(ServerError(error));
+		};
+		if (channel) {
+			session->api().request(MTPchannels_GetFullChannel(
+				channel->inputChannel()
+			)).done(finish).fail(failed).handleFloodErrors().send();
+		} else {
+			session->api().request(MTPmessages_GetFullChat(
+				chat->inputChat()
+			)).done(finish).fail(failed).handleFloodErrors().send();
+		}
+	});
+}
+
 // Skill "groups".
 // A private group or channel, by the hash of its invite link.
 void JoinByInvite(
@@ -1279,6 +1459,10 @@ void UpdateProfile(
 			SendMessage(session, arguments, std::move(done));
 		} else if (tool == u"mark_chat_read"_q) {
 			MarkChatRead(session, arguments, std::move(done));
+		} else if (tool == u"search_chats"_q) {
+			SearchChats(session, arguments, std::move(done));
+		} else if (tool == u"get_chat_info"_q) {
+			GetChatInfo(session, arguments, std::move(done));
 		} else if (tool == u"join_chat"_q) {
 			JoinChat(session, arguments, std::move(done));
 		} else if (tool == u"leave_chat"_q) {

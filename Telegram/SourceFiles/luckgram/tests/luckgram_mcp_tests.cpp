@@ -379,6 +379,8 @@ LUCKGRAM_TEST(McpInitializeAndToolsList) {
 		S("create_group"),
 		S("add_group_member"),
 		S("get_invite_link"),
+		S("search_chats"),
+		S("get_chat_info"),
 		S("update_profile"),
 		S("list_proxies"),
 		S("add_proxy"),
@@ -707,7 +709,7 @@ LUCKGRAM_TEST(McpSkillLockedAndLate) {
 }
 
 LUCKGRAM_TEST(McpSkillRegistry) {
-	LG_EQUAL(int(Skills().size()), 11);
+	LG_EQUAL(int(Skills().size()), 12);
 	LG_CHECK(!Skills()[0].write);
 	LG_CHECK(Skills()[1].write); // friends_manage asks before it goes on.
 	LG_EQUAL(
@@ -1080,9 +1082,86 @@ LUCKGRAM_TEST(McpGroupsProfileAndReadArguments) {
 		const auto key = S(skill.key);
 		const auto read = (key == S("friends"))
 			|| (key == S("chats"))
-			|| (key == S("messages"));
+			|| (key == S("messages"))
+			|| (key == S("search"));
 		// "botfather" changes things too: bots are made and deleted.
 		LG_EQUAL(skill.write, !read);
+	}
+}
+
+LUCKGRAM_TEST(McpSearchSkill) {
+	auto fake = Fake();
+	fake.enabled = { S("search/111") };
+	ToolReply(fake, "search_chats", R"({"query":"  crypto news "})");
+	LG_EQUAL(fake.calledTool, S("search_chats"));
+	LG_EQUAL(
+		fake.calledArguments.value(S("query")).toString(),
+		S("crypto news"));
+	LG_EQUAL(fake.calledArguments.value(S("limit")).toInt(), 20);
+	LG_EQUAL(int(fake.calledArguments.size()), 2);
+	ToolReply(fake, "search_chats", R"({"query":"a","limit":100})");
+	LG_EQUAL(fake.calledArguments.value(S("limit")).toInt(), 100);
+
+	// A public name, a link, an id; an invite link is looked at too.
+	ToolReply(fake, "get_chat_info", R"({"chat":"@some_group"})");
+	LG_EQUAL(fake.calledTool, S("get_chat_info"));
+	LG_EQUAL(
+		fake.calledArguments.value(S("chat_username")).toString(),
+		S("some_group"));
+	LG_EQUAL(int(fake.calledArguments.size()), 1);
+	ToolReply(fake, "get_chat_info", R"({"chat":"https://t.me/tuii345"})");
+	LG_EQUAL(
+		fake.calledArguments.value(S("chat_username")).toString(),
+		S("tuii345"));
+	ToolReply(fake, "get_chat_info", R"({"chat":"7000000000009"})");
+	LG_EQUAL(
+		fake.calledArguments.value(S("chat_id")).toString(),
+		S("7000000000009"));
+	ToolReply(fake, "get_chat_info", R"({"chat":"https://t.me/+AbCd_123-xyz"})");
+	LG_EQUAL(
+		fake.calledArguments.value(S("chat_invite")).toString(),
+		S("AbCd_123-xyz"));
+	LG_CHECK(!fake.calledArguments.contains(S("chat_username")));
+
+	const auto before = fake.calls;
+	const auto bad = [&](const char *tool, const char *arguments) {
+		LG_CHECK(!ErrorText(ToolReply(fake, tool, arguments)).isEmpty());
+	};
+	bad("search_chats", "{}");
+	bad("search_chats", R"({"query":"   "})");
+	bad("search_chats", R"({"query":5})");
+	bad("search_chats", R"({"query":"a","limit":0})");
+	bad("search_chats", R"({"query":"a","limit":101})");
+	const auto longQuery = QByteArray(R"({"query":")")
+		+ QByteArray(65, 'a')
+		+ "\"}";
+	bad("search_chats", longQuery.constData());
+	bad("get_chat_info", "{}");
+	bad("get_chat_info", R"({"chat":"a b"})");
+	bad("get_chat_info", R"({"chat":"https://t.me/+short"})");
+	LG_EQUAL(fake.calls, before);
+
+	// Looking is not joining, and reading messages is not looking.
+	LG_CHECK(ErrorText(ToolReply(
+		fake,
+		"join_chat",
+		R"({"chat":"https://t.me/+AbCd_123-xyz"})")).contains(S("groups")));
+	auto other = Fake();
+	other.enabled = { S("messages/111"), S("groups/111") };
+	LG_CHECK(ErrorText(ToolReply(
+		other,
+		"search_chats",
+		R"({"query":"news"})")).contains(S("search")));
+	LG_CHECK(ErrorText(ToolReply(
+		other,
+		"get_chat_info",
+		R"({"chat":"durov"})")).contains(S("search")));
+	// Read tools, and still limited: Telegram counts searches.
+	LG_CHECK(!Skills()[6].write);
+	LG_EQUAL(QString::fromLatin1(Skills()[6].key), S("search"));
+	for (const auto tool : { "search_chats", "get_chat_info" }) {
+		LG_CHECK(LimitOf(S(tool)).perHour > 0);
+		LG_CHECK(LimitOf(S(tool)).perDay >= LimitOf(S(tool)).perHour);
 	}
 }
 
