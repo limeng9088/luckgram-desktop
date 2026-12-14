@@ -130,7 +130,8 @@ public:
 	bool canPostInChannel() override;
 	void send(const TextWithTags &text, bool schedule) override;
 
-	void showMenu(not_null<QWidget*> parent);
+	// The "+" menu has the advisor as its own entry: not twice.
+	void showMenu(not_null<QWidget*> parent, bool withAdvisor = true);
 	void runEffect(const Writing::Effect &effect);
 	[[nodiscard]] bool busy() const;
 
@@ -273,9 +274,14 @@ bool FieldHost::busy() const {
 	return _request != nullptr;
 }
 
-void FieldHost::showMenu(not_null<QWidget*> parent) {
+void FieldHost::showMenu(not_null<QWidget*> parent, bool withAdvisor) {
 	const auto hasText = !_field->getLastText().trimmed().isEmpty();
-	const auto items = VisibleWritingItems(this, hasText);
+	auto items = VisibleWritingItems(this, hasText);
+	if (!withAdvisor) {
+		items.erase(
+			ranges::remove(items, u"ai_advisor"_q, &WritingItem::id),
+			end(items));
+	}
 	if (items.empty()) {
 		return;
 	}
@@ -475,7 +481,7 @@ Compose::Slot CreateWritingSlot(const Compose::SlotContext &context) {
 		}
 		menu->addAction(Tr("AI 写作", "AI writing"), [=] {
 			if (!host->busy()) {
-				host->showMenu(raw);
+				host->showMenu(raw, false);
 			}
 		}, &st::menuIconCustomize);
 		// One step to the advisor instead of two through the ✦ menu.

@@ -625,7 +625,14 @@ HistoryWidget::HistoryWidget(
 			// The panel's height may change inside our own relayout
 			// (a width change): relayout for it after that one is done.
 			crl::on_main(this, [=] {
+				// At the newest message before: at the newest after.
+				const auto atEnd = _history
+					&& _list
+					&& (_scroll->scrollTop() >= _scroll->scrollTopMax());
 				updateHistoryGeometry();
+				if (atEnd && _history && _list) {
+					synteticScrollToY(_scroll->scrollTopMax());
+				}
 			});
 		}, lifetime());
 	}

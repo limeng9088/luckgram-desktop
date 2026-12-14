@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/delete_messages_box.h"
 #include "boxes/star_gift_auction_box.h"
 #include "window/window_chat_preview.h"
+#include "luckgram/ai/ai_advisor.h" // Luckgram
 #include "window/window_chat_switch_process.h"
 #include "window/window_columns.h"
 #include "window/window_controller.h"
@@ -2831,7 +2832,8 @@ auto SessionController::computeColumnLayout() const -> ColumnLayout {
 		}
 		if (_extendingForThirdSection
 			|| (!columns().tabbedSelectorSectionEnabled()
-				&& !columns().thirdSectionInfoEnabled())) {
+				&& !columns().thirdSectionInfoEnabled()
+				&& !Luckgram::AI::AdvisorColumnWanted(this))) { // Luckgram
 			return true;
 		}
 		return false;
