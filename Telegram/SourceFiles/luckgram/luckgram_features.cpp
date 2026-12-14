@@ -14,6 +14,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "luckgram/calls/luckgram_call_recording_logic.h"
 #include "luckgram/media/luckgram_round_video_logic.h"
 #include "settings/sections/settings_luckgram_call_recording.h"
+#include "luckgram/ai/ai_advisor.h"
 #include "luckgram/luckgram_double_bottom.h"
 #include "luckgram/luckgram_hidden_chats.h"
 #include "luckgram/luckgram_store_restrictions.h"
@@ -372,9 +373,10 @@ namespace {
 		.group = Group::AI,
 		.titleZh = "关系军师的记忆",
 		.titleEn = "Advisor memory",
-		.aboutZh = "为每个聊天记住一句关系备注，下次不用重讲；只存在这台电脑，面板里可随时「忘记」",
-		.aboutEn = "Keeps one line about each chat's relationship for next time; stored on this computer only, \"Forget\" in the panel",
+		.aboutZh = "为每个聊天记住一句关系备注，下次不用重讲；只存在这台电脑，面板里可随时「忘记」，关闭开关会全部删除",
+		.aboutEn = "Keeps one line about each chat's relationship for next time; stored on this computer only, \"Forget\" in the panel, turning this off deletes them all",
 		.defaultValue = false,
+		.onToggled = AI::AdvisorMemoryToggled,
 	});
 	result.push_back({
 		.key = QString::fromLatin1(kAiSummary),
