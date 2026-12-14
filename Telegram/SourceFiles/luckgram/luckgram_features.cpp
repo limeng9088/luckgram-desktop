@@ -368,6 +368,15 @@ namespace {
 		.defaultValue = true,
 	});
 	result.push_back({
+		.key = QString::fromLatin1(kAiAdvisorMemory),
+		.group = Group::AI,
+		.titleZh = "关系军师的记忆",
+		.titleEn = "Advisor memory",
+		.aboutZh = "为每个聊天记住一句关系备注，下次不用重讲；只存在这台电脑，面板里可随时「忘记」",
+		.aboutEn = "Keeps one line about each chat's relationship for next time; stored on this computer only, \"Forget\" in the panel",
+		.defaultValue = false,
+	});
+	result.push_back({
 		.key = QString::fromLatin1(kAiSummary),
 		.group = Group::AI,
 		.titleZh = "聊天总结",
