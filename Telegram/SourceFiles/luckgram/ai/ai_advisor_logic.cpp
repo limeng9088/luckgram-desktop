@@ -6,6 +6,9 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "luckgram/ai/ai_advisor_logic.h"
 #include "luckgram/ai/ai_text_logic.h"
 
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QRegularExpression>
 
 #include <algorithm>
@@ -20,6 +23,7 @@ enum class Section {
 	Read,
 	Reply,
 	Next,
+	Memo,
 };
 
 struct Tag {
@@ -32,6 +36,7 @@ constexpr Tag kTags[] = {
 	{ "READ", Section::Read },
 	{ "REPLY", Section::Reply },
 	{ "NEXT", Section::Next },
+	{ "NOTE", Section::Memo },
 };
 
 constexpr auto kRules = "Rules:\n"
@@ -65,6 +70,11 @@ constexpr auto kFormat = "Answer in exactly this form and nothing else, "
 	"REPLY: a third one\n"
 	"NEXT: one sentence: what to watch for after sending, and when to "
 	"stop.\n";
+
+constexpr auto kMemoFormat = "NOTE: one line under 200 characters to keep "
+	"for next time: who this person is to me, where things stand and what "
+	"I want, only from what I or the messages said, no guess about their "
+	"feelings. Rewrite the earlier note instead of adding to it.\n";
 
 [[nodiscard]] QString Flatten(QString text, int limit) {
 	text = text.trimmed();
@@ -218,16 +228,22 @@ QString Request(
 		const std::vector<Line> &lines,
 		const QString &note,
 		const QString &me,
-		int maxChars) {
+		int maxChars,
+		const Memory &memory) {
 	const auto rules = QString::fromLatin1(kRules);
-	const auto format = QString::fromLatin1(kFormat);
+	const auto format = QString::fromLatin1(kFormat)
+		+ (memory.on ? QString::fromLatin1(kMemoFormat) : QString());
 	const auto trimmed = Flatten(note, kMaxNoteChars);
+	const auto previous = memory.on
+		? CleanMemo(memory.previous)
+		: QString();
 	const auto budget = std::max(
 		1000,
 		maxChars
 			- int(rules.size())
 			- int(format.size())
 			- int(trimmed.size())
+			- int(previous.size())
 			- 1000);
 	const auto chat = Transcript(lines, me, budget);
 	auto result = QStringLiteral("You are my relationship advisor for the "
@@ -248,6 +264,11 @@ QString Request(
 		+ (chat.transcript.isEmpty()
 			? QStringLiteral("(none)")
 			: chat.transcript);
+	if (!previous.isEmpty()) {
+		result += QStringLiteral("\n\nYour note from last time (it may be "
+			"out of date; the messages win): ")
+			+ previous;
+	}
 	if (!trimmed.isEmpty()) {
 		result += QStringLiteral("\n\nMy note: ") + trimmed;
 	} else {
@@ -289,6 +310,7 @@ Advice Parse(const QString &text) {
 		case Section::Alert: Append(result.alert, rest); break;
 		case Section::Read: Append(result.read, rest); break;
 		case Section::Next: Append(result.next, rest); break;
+		case Section::Memo: Append(result.memo, rest); break;
 		case Section::Reply:
 			Append(result.replies.back(), Unquote(rest));
 			break;
@@ -296,6 +318,7 @@ Advice Parse(const QString &text) {
 		}
 	}
 	result.replies.removeAll(QString());
+	result.memo = CleanMemo(result.memo);
 	return result;
 }
 
@@ -308,7 +331,76 @@ QString Describe(const Advice &advice) {
 		+ advice.replies.join(QStringLiteral(" | "))
 		+ QStringLiteral("] next=[")
 		+ advice.next
+		+ QStringLiteral("] memo=[")
+		+ advice.memo
 		+ QChar(']');
+}
+
+QString CleanMemo(const QString &text) {
+	return Flatten(text, kMaxMemoChars);
+}
+
+QString FindMemo(const std::vector<Memo> &memos, qint64 peerId) {
+	for (const auto &memo : memos) {
+		if (memo.peerId == peerId) {
+			return memo.text;
+		}
+	}
+	return QString();
+}
+
+void PutMemo(std::vector<Memo> &memos, Memo memo) {
+	memo.text = CleanMemo(memo.text);
+	memos.erase(
+		std::remove_if(memos.begin(), memos.end(), [&](const Memo &m) {
+			return m.peerId == memo.peerId;
+		}),
+		memos.end());
+	if (memo.text.isEmpty() || !memo.peerId) {
+		return;
+	}
+	memos.push_back(std::move(memo));
+	std::stable_sort(memos.begin(), memos.end(), [](
+			const Memo &a,
+			const Memo &b) {
+		return a.date > b.date;
+	});
+	if (int(memos.size()) > kMaxMemos) {
+		memos.resize(kMaxMemos);
+	}
+}
+
+QByteArray SerializeMemos(const std::vector<Memo> &memos) {
+	auto list = QJsonArray();
+	for (const auto &memo : memos) {
+		auto object = QJsonObject();
+		object.insert(
+			QStringLiteral("peer"),
+			QString::number(memo.peerId));
+		object.insert(QStringLiteral("text"), memo.text);
+		object.insert(QStringLiteral("date"), double(memo.date));
+		list.push_back(object);
+	}
+	auto root = QJsonObject();
+	root.insert(QStringLiteral("version"), 1);
+	root.insert(QStringLiteral("memos"), list);
+	return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+std::vector<Memo> ParseMemos(const QByteArray &data) {
+	auto result = std::vector<Memo>();
+	const auto root = QJsonDocument::fromJson(data).object();
+	const auto list = root.value(QStringLiteral("memos")).toArray();
+	for (const auto &value : list) {
+		const auto object = value.toObject();
+		auto memo = Memo();
+		memo.peerId = object.value(
+			QStringLiteral("peer")).toString().toLongLong();
+		memo.text = object.value(QStringLiteral("text")).toString();
+		memo.date = qint64(object.value(QStringLiteral("date")).toDouble());
+		PutMemo(result, std::move(memo));
+	}
+	return result;
 }
 
 } // namespace Luckgram::AI::Advisor

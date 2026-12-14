@@ -171,6 +171,79 @@ LUCKGRAM_TEST(AiAdvisorParseUntaggedTextIsTheReading) {
 	LG_EQUAL(word.read, U("ok\nReplying late is fine"));
 }
 
+LUCKGRAM_TEST(AiAdvisorMemoryInRequestOnlyWhenOn) {
+	const auto lines = std::vector<Line>{ In(5, "Alice", "hi") };
+	const auto off = Request(lines, QString(), U("Me"), 60000, {
+		false,
+		U("old note"),
+	});
+	LG_CHECK(!off.contains(U("NOTE:")));
+	LG_CHECK(!off.contains(U("old note")));
+
+	const auto first = Request(lines, QString(), U("Me"), 60000, { true, {} });
+	LG_CHECK(first.contains(U("NOTE: one line under 200 characters")));
+	LG_CHECK(!first.contains(U("Your note from last time")));
+
+	const auto again = Request(lines, U("想约她"), U("Me"), 60000, {
+		true,
+		U(" 大学同学，\n上周吵过一次 "),
+	});
+	LG_CHECK(again.contains(U("the messages win): 大学同学， 上周吵过一次\n\nMy note: 想约她")));
+}
+
+LUCKGRAM_TEST(AiAdvisorParseMemo) {
+	const auto advice = Parse(U(
+		"READ: ok\nREPLY: 好\nNEXT: 等\nNOTE: 大学同学，\n想修复关系\n"));
+	LG_EQUAL(advice.next, U("等"));
+	LG_EQUAL(advice.memo, U("大学同学， 想修复关系"));
+	LG_CHECK(Parse(U("READ: ok\nNO")).memo.isEmpty());
+
+	const auto longMemo = Parse(
+		U("NOTE: ") + QString(kMaxMemoChars + 30, QChar('m')) + QChar('\n'));
+	LG_EQUAL(int(longMemo.memo.size()), kMaxMemoChars + 1);
+}
+
+LUCKGRAM_TEST(AiAdvisorMemosPutFindForget) {
+	auto memos = std::vector<Memo>();
+	PutMemo(memos, { 5, U("a"), 100 });
+	PutMemo(memos, { 6, U("b"), 200 });
+	PutMemo(memos, { 5, U(" a2 "), 300 });
+	LG_EQUAL(int(memos.size()), 2);
+	LG_EQUAL(FindMemo(memos, 5), U("a2"));
+	LG_EQUAL(FindMemo(memos, 6), U("b"));
+	LG_CHECK(FindMemo(memos, 7).isEmpty());
+	LG_EQUAL(memos.front().peerId, qint64(5));
+
+	PutMemo(memos, { 6, U("  "), 400 });
+	LG_EQUAL(int(memos.size()), 1);
+	PutMemo(memos, { 0, U("no peer"), 500 });
+	LG_EQUAL(int(memos.size()), 1);
+}
+
+LUCKGRAM_TEST(AiAdvisorMemosKeepTheNewest) {
+	auto memos = std::vector<Memo>();
+	for (auto i = 1; i <= kMaxMemos + 5; ++i) {
+		PutMemo(memos, { qint64(i), QStringLiteral("m"), qint64(i) });
+	}
+	LG_EQUAL(int(memos.size()), kMaxMemos);
+	LG_CHECK(FindMemo(memos, 1).isEmpty());
+	LG_CHECK(FindMemo(memos, 5).isEmpty());
+	LG_EQUAL(FindMemo(memos, 6), U("m"));
+	LG_EQUAL(FindMemo(memos, kMaxMemos + 5), U("m"));
+}
+
+LUCKGRAM_TEST(AiAdvisorMemosRoundTrip) {
+	auto memos = std::vector<Memo>();
+	PutMemo(memos, { -1001234567890123LL, U("群里的同事"), 1797000000 });
+	PutMemo(memos, { 7943234085LL, U("老同学 \"阿哲\""), 1797000100 });
+	const auto parsed = ParseMemos(SerializeMemos(memos));
+	LG_EQUAL(int(parsed.size()), 2);
+	LG_CHECK(parsed == memos);
+	LG_CHECK(ParseMemos(QByteArray()).empty());
+	LG_CHECK(ParseMemos(QByteArray("not json")).empty());
+	LG_CHECK(ParseMemos(QByteArray("{\"memos\":[{\"peer\":\"x\",\"text\":\"t\"}]}")).empty());
+}
+
 LUCKGRAM_TEST(AiAdvisorMenuOrderBetweenReplyAndPost) {
 	LG_CHECK(kMenuOrder > 0);
 	LG_CHECK(kMenuOrder < 10);

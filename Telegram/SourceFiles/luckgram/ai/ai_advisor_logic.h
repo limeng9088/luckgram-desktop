@@ -5,6 +5,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 */
 #pragma once
 
+#include <QtCore/QByteArray>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
@@ -17,6 +18,8 @@ inline constexpr auto kContextMessages = 40;
 inline constexpr auto kMaxMessageChars = 1000;
 inline constexpr auto kMaxNoteChars = 1000;
 inline constexpr auto kCandidates = 3;
+inline constexpr auto kMaxMemoChars = 200;
+inline constexpr auto kMaxMemos = 200;
 
 inline constexpr auto kMenuOrder = 5;
 
@@ -38,28 +41,54 @@ struct Chat {
 	const QString &me,
 	int maxChars);
 
+struct Memory {
+	bool on = false;
+	QString previous;
+};
+
 [[nodiscard]] QString Request(
 	const std::vector<Line> &lines,
 	const QString &note,
 	const QString &me,
-	int maxChars);
+	int maxChars,
+	const Memory &memory = Memory());
 
 struct Advice {
 	QString alert;
 	QString read;
 	QStringList replies;
 	QString next;
+	QString memo;
 
 	friend inline bool operator==(const Advice &a, const Advice &b) {
 		return (a.alert == b.alert)
 			&& (a.read == b.read)
 			&& (a.replies == b.replies)
-			&& (a.next == b.next);
+			&& (a.next == b.next)
+			&& (a.memo == b.memo);
 	}
 };
 
 [[nodiscard]] Advice Parse(const QString &text);
 
 [[nodiscard]] QString Describe(const Advice &advice);
+
+struct Memo {
+	qint64 peerId = 0;
+	QString text;
+	qint64 date = 0;
+
+	friend inline bool operator==(const Memo &a, const Memo &b) {
+		return (a.peerId == b.peerId)
+			&& (a.text == b.text)
+			&& (a.date == b.date);
+	}
+};
+
+[[nodiscard]] QString CleanMemo(const QString &text);
+[[nodiscard]] QString FindMemo(const std::vector<Memo> &memos, qint64 peerId);
+void PutMemo(std::vector<Memo> &memos, Memo memo);
+[[nodiscard]] QByteArray SerializeMemos(const std::vector<Memo> &memos);
+[[nodiscard]] std::vector<Memo> ParseMemos(const QByteArray &data);
 
 } // namespace Luckgram::AI::Advisor

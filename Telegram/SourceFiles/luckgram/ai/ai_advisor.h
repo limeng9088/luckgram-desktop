@@ -8,5 +8,6 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 namespace Luckgram::AI {
 
 void RegisterAdvisorItem();
+void AdvisorMemoryToggled(bool enabled);
 
 } // namespace Luckgram::AI

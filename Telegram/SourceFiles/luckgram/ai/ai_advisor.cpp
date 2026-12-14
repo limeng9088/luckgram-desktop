@@ -6,6 +6,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "luckgram/ai/ai_advisor.h"
 
 #include "chat_helpers/compose/compose_show.h"
+#include "core/application.h"
 #include "data/data_document.h"
 #include "data/data_media_types.h"
 #include "data/data_peer.h"
@@ -19,7 +20,11 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "luckgram/luckgram_api.h"
 #include "luckgram/luckgram_features.h"
 #include "luckgram/luckgram_settings.h"
+#include "luckgram/luckgram_storage.h"
 #include "luckgram/luckgram_strings.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
 #include "ui/painter.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/labels.h"
@@ -36,6 +41,53 @@ namespace {
 
 [[nodiscard]] bool AdvisorEnabled() {
 	return Settings::IsEnabled(QString::fromLatin1(Features::kAiAdvisor));
+}
+
+[[nodiscard]] bool MemoryEnabled() {
+	return Settings::IsEnabled(
+		QString::fromLatin1(Features::kAiAdvisorMemory));
+}
+
+[[nodiscard]] QString MemosName() {
+	return u"ai_advisor_memos"_q;
+}
+
+[[nodiscard]] std::vector<Advisor::Memo> LoadMemos(
+		not_null<Main::Session*> session) {
+	return Advisor::ParseMemos(Storage::ReadAccount(session, MemosName()));
+}
+
+[[nodiscard]] qint64 ChatId(not_null<WritingHost*> host) {
+	const auto history = host->history();
+	return history ? qint64(history->peer->id.value) : 0;
+}
+
+[[nodiscard]] QString LoadMemo(
+		not_null<WritingHost*> host,
+		qint64 peerId) {
+	return (peerId && MemoryEnabled())
+		? Advisor::FindMemo(LoadMemos(host->session()), peerId)
+		: QString();
+}
+
+void SaveMemo(
+		not_null<WritingHost*> host,
+		qint64 peerId,
+		const QString &text) {
+	if (!peerId) {
+		return;
+	}
+	const auto session = host->session();
+	auto memos = LoadMemos(session);
+	Advisor::PutMemo(memos, {
+		.peerId = peerId,
+		.text = text,
+		.date = QDateTime::currentSecsSinceEpoch(),
+	});
+	Storage::WriteAccount(
+		session,
+		MemosName(),
+		Advisor::SerializeMemos(memos));
 }
 
 [[nodiscard]] bool AdvisorFits(not_null<WritingHost*> host) {
@@ -124,11 +176,15 @@ namespace {
 struct PanelState {
 	Api::RequestPtr request;
 	TextWithTags note;
+	qint64 peerId = 0;
+	Ui::RpWidget *panel = nullptr;
 	Ui::FlatLabel *status = nullptr;
 	Ui::FlatLabel *alert = nullptr;
 	Ui::FlatLabel *read = nullptr;
 	Ui::VerticalLayout *list = nullptr;
 	Ui::FlatLabel *next = nullptr;
+	Ui::FlatLabel *memo = nullptr;
+	Ui::LinkButton *forget = nullptr;
 	std::vector<Ui::AbstractButton*> rows;
 	std::vector<Ui::FlatLabel*> labels;
 	std::vector<QString> texts;
@@ -140,6 +196,13 @@ struct PanelState {
 void SetBlock(not_null<Ui::FlatLabel*> label, const QString &text) {
 	label->setText(text);
 	label->setVisible(!text.isEmpty());
+}
+
+void ShowMemo(not_null<PanelState*> state, const QString &memo) {
+	SetBlock(
+		state->memo,
+		memo.isEmpty() ? QString() : (Tr("已记住：", "Remembered: ") + memo));
+	state->forget->setVisible(!memo.isEmpty());
 }
 
 void ShowReplies(
@@ -172,6 +235,9 @@ void ShowReplies(
 			}, row->lifetime());
 			const auto index = int(state->rows.size());
 			row->setClickedCallback([=] {
+				if (ChatId(host) != state->peerId) {
+					return;
+				}
 				const auto &text = state->texts[index];
 				host->setText({ text }, !state->picked);
 				state->picked = true;
@@ -204,9 +270,11 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
 		request->cancel();
 	}
 	const auto history = host->history();
-	if (!history) {
+	if (!history || ChatId(host) != state->peerId) {
+		host->hidePanel(state->panel);
 		return;
 	}
+	const auto peerId = state->peerId;
 	for (const auto row : state->rows) {
 		delete row; // VerticalLayout removes the row.
 	}
@@ -216,6 +284,7 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
 	state->alert->hide();
 	state->read->hide();
 	state->next->hide();
+	state->memo->hide();
 	state->status->setText(Tr("正在看这段聊天…", "Reading the chat…"));
 	state->status->show();
 	state->again->setEnabled(false);
@@ -223,6 +292,11 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
 	const auto limit = int(Settings::RemoteNumber(
 		u"ai.max_input_chars"_q,
 		kDefaultMaxInputChars));
+	const auto memory = Advisor::Memory{
+		.on = MemoryEnabled(),
+		.previous = LoadMemo(host, peerId),
+	};
+	ShowMemo(state, memory.previous);
 	auto args = ChatArgs();
 	args.task = QString::fromLatin1(kTaskChat);
 	args.stream = true;
@@ -232,7 +306,8 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
 			Lines(history, host->topicRootId()),
 			state->note.text,
 			Me(),
-			limit),
+			limit,
+			memory),
 	});
 	const auto list = state->list;
 	state->request = Chat(
@@ -250,6 +325,12 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
 					"没有得到建议，请再试一次",
 					"No advice. Please try again"));
 				state->status->show();
+			} else {
+				state->status->hide();
+			}
+			if (memory.on && !advice.memo.isEmpty()) {
+				SaveMemo(host, peerId, advice.memo);
+				ShowMemo(state, LoadMemo(host, peerId));
 			}
 		}),
 		crl::guard(list, [=](Api::Error error) {
@@ -265,6 +346,8 @@ void ShowPanel(not_null<WritingHost*> host) {
 	const auto raw = panel.data();
 	const auto state = raw->lifetime().make_state<PanelState>();
 	state->note = host->text();
+	state->peerId = ChatId(host);
+	state->panel = raw;
 	raw->lifetime().add([=] {
 		if (const auto request = base::take(state->request)) {
 			request->cancel();
@@ -287,6 +370,10 @@ void ShowPanel(not_null<WritingHost*> host) {
 		header,
 		Tr("撤销", "Undo"));
 	state->undo->hide();
+	state->forget = Ui::CreateChild<Ui::LinkButton>(
+		header,
+		Tr("忘记", "Forget"));
+	state->forget->hide();
 	state->again = Ui::CreateChild<Ui::LinkButton>(
 		header,
 		Tr("再看一次", "Try again"));
@@ -301,6 +388,8 @@ void ShowPanel(not_null<WritingHost*> host) {
 		state->again->moveToRight(right, top(state->again), width);
 		right += state->again->width() + 2 * padding;
 		state->undo->moveToRight(right, top(state->undo), width);
+		right += state->undo->width() + 2 * padding;
+		state->forget->moveToRight(right, top(state->forget), width);
 		title->moveToLeft(2 * padding, top(title), width);
 	}, header->lifetime());
 
@@ -322,6 +411,12 @@ void ShowPanel(not_null<WritingHost*> host) {
 			QString(),
 			st::luckgramAiSubTextLabel),
 		QMargins(2 * padding, padding, 2 * padding, 0));
+	state->memo = raw->add(
+		object_ptr<Ui::FlatLabel>(
+			raw,
+			QString(),
+			st::luckgramAiSubTextLabel),
+		QMargins(2 * padding, padding, 2 * padding, 0));
 	raw->add(
 		object_ptr<Ui::FlatLabel>(
 			raw,
@@ -335,9 +430,16 @@ void ShowPanel(not_null<WritingHost*> host) {
 		QMargins(2 * padding, padding, 2 * padding, padding));
 
 	state->undo->setClickedCallback([=] {
+		if (ChatId(host) != state->peerId) {
+			return;
+		}
 		host->undo();
 		state->picked = false;
 		state->undo->hide();
+	});
+	state->forget->setClickedCallback([=] {
+		SaveMemo(host, state->peerId, QString());
+		ShowMemo(state, QString());
 	});
 	state->again->setClickedCallback([=] {
 		Generate(host, state);
@@ -351,6 +453,17 @@ void ShowPanel(not_null<WritingHost*> host) {
 }
 
 } // namespace
+
+void AdvisorMemoryToggled(bool enabled) {
+	if (enabled
+		|| !Core::IsAppLaunched()
+		|| !Core::App().domain().started()) {
+		return;
+	}
+	for (const auto &[index, account] : Core::App().domain().accounts()) {
+		Storage::RemoveAccount(account.get(), MemosName());
+	}
+}
 
 void RegisterAdvisorItem() {
 	RegisterWritingItem({
