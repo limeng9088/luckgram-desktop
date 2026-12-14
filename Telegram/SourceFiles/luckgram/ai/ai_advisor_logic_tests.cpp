@@ -96,6 +96,9 @@ LUCKGRAM_TEST(AiAdvisorSkillIsBundledWhole) {
 	}
 	LG_CHECK(paths.contains(U("references/knowledge/07-沟通冲突与修复.md")));
 	LG_CHECK(Skill::Text(U("references/nothing.md")).isEmpty());
+	LG_CHECK(Skill::License().startsWith(U("MIT License")));
+	LG_CHECK(Skill::License().contains(U("Copyright (c)")));
+	LG_CHECK(Skill::License().contains(U("Permission is hereby granted")));
 }
 
 LUCKGRAM_TEST(AiAdvisorRouteRequestAndAnswer) {

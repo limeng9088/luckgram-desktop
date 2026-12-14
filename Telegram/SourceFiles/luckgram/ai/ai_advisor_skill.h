@@ -16,6 +16,9 @@ namespace Luckgram::AI::Advisor::Skill {
 // SKILL.md without its front matter.
 [[nodiscard]] QString Instructions();
 
+// The skill's copyright and permission notice, shown in the panel.
+[[nodiscard]] QString License();
+
 // "references/knowledge/….md", "references/practical/….md".
 [[nodiscard]] QStringList Paths();
 
