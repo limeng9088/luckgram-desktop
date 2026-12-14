@@ -167,6 +167,8 @@ PRIVATE
     luckgram/ai/ai_summary.cpp
     luckgram/ai/ai_summary.h
     # D7 AI: ✦ writing menu
+    luckgram/ai/ai_advisor.cpp
+    luckgram/ai/ai_advisor.h
     luckgram/ai/ai_reply.cpp
     luckgram/ai/ai_reply.h
     luckgram/ai/ai_post.cpp
@@ -176,6 +178,8 @@ PRIVATE
     luckgram/ai/ai_writing_registry.cpp
     luckgram/ai/ai_writing_registry.h
     # D7 AI: pure logic (also in luckgram_tests)
+    luckgram/ai/ai_advisor_logic.cpp
+    luckgram/ai/ai_advisor_logic.h
     luckgram/ai/ai_agents_logic.cpp
     luckgram/ai/ai_agents_logic.h
     luckgram/ai/ai_compose_logic.cpp

@@ -74,6 +74,7 @@ inline constexpr auto kAiAgentMarket = "ai_agent_market"; // 30
 inline constexpr auto kAiWriting = "ai_writing"; // 21
 inline constexpr auto kAiPost = "ai_post"; // 24
 inline constexpr auto kAiReply = "ai_reply"; // 20
+inline constexpr auto kAiAdvisor = "ai_advisor";
 inline constexpr auto kAiSummary = "ai_summary"; // 19
 
 } // namespace Luckgram::Features
