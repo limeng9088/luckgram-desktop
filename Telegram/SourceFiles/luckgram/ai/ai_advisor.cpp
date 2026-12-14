@@ -16,6 +16,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "history/history_item.h"
 #include "history/view/history_view_element.h"
 #include "luckgram/ai/ai_advisor_logic.h"
+#include "luckgram/ai/ai_advisor_skill.h"
 #include "luckgram/ai/ai_compose_logic.h"
 #include "luckgram/ai/ai_writing_registry.h"
 #include "luckgram/luckgram_ai.h"
@@ -176,6 +177,7 @@ constexpr auto kProfileFieldHeight = 110;
 enum class Page {
 	Advice,
 	Portrait,
+	License,
 };
 
 struct PanelState {
@@ -693,6 +695,35 @@ void RenderAdvice(
 			"goutoujunshi (MIT)."),
 		st::luckgramAiSubTextLabel,
 		padding);
+	AddBodyLinks(state, {
+		{ Tr("狗头军师的开源许可", "The skill's licence"), [=] {
+			state->page = Page::License;
+			RenderLater(host, state);
+		} },
+	});
+}
+
+// The skill's copyright and permission notice, as MIT asks.
+void RenderLicense(
+		not_null<WritingHost*> host,
+		not_null<PanelState*> state) {
+	const auto padding = st::historySendPadding;
+	AddLabel(
+		state,
+		u"goutoujunshi · https://github.com/shengjidaguai-china/goutoujunshi"_q,
+		st::luckgramAiSubTextLabel,
+		padding);
+	AddLabel(
+		state,
+		Advisor::Skill::License(),
+		st::luckgramAiSubTextLabel,
+		padding);
+	AddBodyLinks(state, {
+		{ Tr("返回", "Back"), [=] {
+			state->page = Page::Advice;
+			RenderLater(host, state);
+		} },
+	});
 }
 
 void Render(not_null<WritingHost*> host, not_null<PanelState*> state) {
@@ -700,8 +731,10 @@ void Render(not_null<WritingHost*> host, not_null<PanelState*> state) {
 		delete block.data(); // VerticalLayout removes the row.
 	}
 	const auto padding = st::historySendPadding;
-	const auto portrait = (state->page == Page::Portrait);
-	if (portrait) {
+	const auto portrait = (state->page != Page::Advice);
+	if (state->page == Page::License) {
+		RenderLicense(host, state);
+	} else if (portrait) {
 		RenderPortrait(host, state);
 	} else {
 		RenderAdvice(host, state);

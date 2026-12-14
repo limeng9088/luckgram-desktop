@@ -57,6 +57,8 @@ def main():
                'namespace Luckgram::AI::Advisor::Skill {\nnamespace {\n')
     skill = body(open(os.path.join(src, 'SKILL.md'), encoding='utf-8').read())
     out.append('constexpr auto kInstructions =\n' + literal(skill) + ';\n')
+    notice = open(os.path.join(src, 'LICENSE'), encoding='utf-8').read().strip()
+    out.append('constexpr auto kLicense =\n' + literal(notice) + ';\n')
     for index, path in enumerate(files):
         text = open(os.path.join(src, path), encoding='utf-8').read().strip()
         out.append('constexpr auto kFile%d =\n%s;\n' % (index, literal(text)))
@@ -65,7 +67,8 @@ def main():
     for index, path in enumerate(files):
         out.append('\t{ "%s", kFile%d },' % (path, index))
     out.append('};\n\n} // namespace\n\nQString Instructions() {\n\treturn '
-               'QString::fromUtf8(kInstructions);\n}\n\nQStringList Paths() '
+               'QString::fromUtf8(kInstructions);\n}\n\nQString License() {\n\t'
+               'return QString::fromUtf8(kLicense);\n}\n\nQStringList Paths() '
                '{\n\tauto result = QStringList();\n\tfor (const auto &entry '
                ': kFiles) {\n\t\tresult.push_back(QString::fromUtf8('
                'entry.path));\n\t}\n\treturn result;\n}\n\nQString Text('
