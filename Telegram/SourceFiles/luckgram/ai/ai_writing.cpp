@@ -478,6 +478,18 @@ Compose::Slot CreateWritingSlot(const Compose::SlotContext &context) {
 				host->showMenu(raw);
 			}
 		}, &st::menuIconCustomize);
+		// One step to the advisor instead of two through the ✦ menu.
+		for (const auto &item : VisibleWritingItems(host, true)) {
+			if (item.id != u"ai_advisor"_q) {
+				continue;
+			}
+			const auto action = item.action;
+			menu->addAction(Tr(item.titleZh, item.titleEn), [=] {
+				if (!host->busy() && action) {
+					action(host);
+				}
+			}, item.icon);
+		}
 	};
 	return {
 		.widget = std::move(button),

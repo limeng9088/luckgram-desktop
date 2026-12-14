@@ -84,24 +84,27 @@ LUCKGRAM_TEST(AiAdvisorTranscriptKeepsTheNewestMessages) {
 LUCKGRAM_TEST(AiAdvisorRequestWithAndWithoutNote) {
 	const auto lines = std::vector<Line>{ In(5, "Alice", "周六有空吗"), Out("有") };
 	const auto withNote = Request(lines, U("  我想约她看展 "), U("我"), 60000);
-	LG_CHECK(withNote.startsWith(U("You are my relationship advisor")));
-	LG_CHECK(withNote.contains(U("\"我\" is me")));
+	LG_CHECK(withNote.startsWith(U("你是我的关系军师")));
+	LG_CHECK(withNote.contains(U("「我」是我")));
 	LG_CHECK(withNote.contains(U("Alice: 周六有空吗\n我: 有")));
-	LG_CHECK(withNote.contains(U("READ:")));
-	LG_CHECK(withNote.contains(U("ALERT")));
-	LG_CHECK(!withNote.contains(U("group chat")));
-	LG_CHECK(withNote.endsWith(U("My note: 我想约她看展")));
+	LG_CHECK(withNote.contains(U("只输出一个 JSON 对象")));
+	LG_CHECK(withNote.contains(U("\"replies\"")));
+	LG_CHECK(withNote.contains(U("简体中文")));
+	LG_CHECK(!withNote.contains(U("多人群聊")));
+	LG_CHECK(!withNote.contains(U("%1")));
+	LG_CHECK(!withNote.contains(U("\"note\"")));
+	LG_CHECK(withNote.endsWith(U("我的备注：我想约她看展")));
 
 	const auto noNote = Request({}, U(" \n "), U("Me"), 60000);
-	LG_CHECK(noNote.contains(U("Chat (oldest first):\n(none)")));
-	LG_CHECK(noNote.endsWith(U("what I could send.")));
+	LG_CHECK(noNote.contains(U("聊天（从旧到新）：\n（没有消息）")));
+	LG_CHECK(noNote.endsWith(U("我可以怎么回。")));
 
 	const auto group = Request(
 		{ In(5, "A", "x"), In(6, "B", "y") },
 		QString(),
 		U("Me"),
 		60000);
-	LG_CHECK(group.contains(U("This is a group chat")));
+	LG_CHECK(group.contains(U("这是多人群聊。")));
 }
 
 LUCKGRAM_TEST(AiAdvisorRequestStaysWithinTheInputLimit) {
@@ -119,56 +122,60 @@ LUCKGRAM_TEST(AiAdvisorRequestStaysWithinTheInputLimit) {
 
 LUCKGRAM_TEST(AiAdvisorParseFullAnswer) {
 	const auto advice = Parse(U(
-		"READ: 你有点悬着。\n他三周没有主动约。\n"
-		"REPLY: 1. \"周六一起吃饭吗\"\n"
-		"REPLY: “等你忙完再约”\n"
-		"REPLY: 最近还好吗\n"
-		"REPLY: 第四条不要\n"
-		"NEXT: 看他会不会给具体时间。\n"));
+		"{\"alert\":\"\",\"intent\":\"可能想先缓一缓。\",\"confidence\":62,"
+		"\"basis\":\"这周有点忙\",\"strategy\":\"降压\","
+		"\"advice\":\"先接住安排，\\n这轮不追问时间。\","
+		"\"feeling\":\"拿不准很正常。\","
+		"\"facts\":[\"你提了周六看展\",\"对方说这周忙\",\"三\",\"四\"],"
+		"\"guesses\":[\"可能确实忙\"],\"unknowns\":[],"
+		"\"stop\":\"下周仍不给时间就先停。\","
+		"\"replies\":[{\"text\":\"好，那你先忙\",\"why\":\"不施压\",\"cost\":\"主动权在对方\"},"
+		"\"等你忙完再约\",{\"text\":\"  \"},{\"text\":\"三\"},{\"text\":\"四\"}]}"));
 	auto expected = Advice();
-	expected.read = U("你有点悬着。\n他三周没有主动约。");
-	expected.replies = { U("周六一起吃饭吗"), U("等你忙完再约"), U("最近还好吗") };
-	expected.next = U("看他会不会给具体时间。");
+	expected.intent = U("可能想先缓一缓。");
+	expected.confidence = 62;
+	expected.basis = U("这周有点忙");
+	expected.strategy = U("降压");
+	expected.advice = U("先接住安排， 这轮不追问时间。");
+	expected.feeling = U("拿不准很正常。");
+	expected.facts = QStringList{ U("你提了周六看展"), U("对方说这周忙"), U("三") };
+	expected.guesses = QStringList{ U("可能确实忙") };
+	expected.stop = U("下周仍不给时间就先停。");
+	expected.replies = {
+		{ U("好，那你先忙"), U("不施压"), U("主动权在对方") },
+		{ U("等你忙完再约"), QString(), QString() },
+		{ U("三"), QString(), QString() },
+	};
 	LG_EQUAL(Describe(advice), Describe(expected));
 	LG_CHECK(advice == expected);
+	LG_CHECK(HasDetails(advice));
 }
 
-LUCKGRAM_TEST(AiAdvisorParseMarkupCaseAndFullWidthColon) {
+LUCKGRAM_TEST(AiAdvisorParseFencedAnswerAndAlert) {
 	const auto advice = Parse(U(
-		"**Alert:** 先别转账。\n"
-		"## read： 这像投资骗局。\n"
-		"- Reply: 我不参与投资了\n"
-		"next:保存聊天记录并报警。"));
-	LG_EQUAL(advice.alert, U("先别转账。"));
-	LG_EQUAL(advice.read, U("这像投资骗局。"));
-	LG_EQUAL(advice.replies, QStringList({ U("我不参与投资了") }));
-	LG_EQUAL(advice.next, U("保存聊天记录并报警。"));
+		"好的，这是分析：\n```json\n{\"alert\": \"这像投资骗局，先别转账。\", "
+		"\"intent\": \"引导你投资\", \"confidence\": \"85%\", \"replies\": []}\n```\n"));
+	LG_EQUAL(advice.alert, U("这像投资骗局，先别转账。"));
+	LG_EQUAL(advice.intent, U("引导你投资"));
+	LG_EQUAL(advice.confidence, 85);
+	LG_CHECK(advice.replies.empty());
+	LG_CHECK(!HasDetails(advice));
 }
 
-LUCKGRAM_TEST(AiAdvisorParsePartialStream) {
+LUCKGRAM_TEST(AiAdvisorParseConfidenceForms) {
+	LG_EQUAL(Parse(U("{\"confidence\":0.7}")).confidence, 70);
+	LG_EQUAL(Parse(U("{\"confidence\":100}")).confidence, 100);
+	LG_EQUAL(Parse(U("{\"confidence\":250}")).confidence, -1);
+	LG_EQUAL(Parse(U("{\"confidence\":\"高\"}")).confidence, -1);
+	LG_EQUAL(Parse(U("{\"intent\":\"x\"}")).confidence, -1);
+}
+
+LUCKGRAM_TEST(AiAdvisorParseOtherTextIsTheAdvice) {
 	LG_CHECK(Parse(QString()) == Advice());
-	LG_CHECK(Parse(U("RE")) == Advice());
-	LG_EQUAL(Parse(U("READ: 先")).read, U("先"));
-
-	const auto beforeTag = Parse(U("READ: 一句话。\nREP"));
-	LG_EQUAL(beforeTag.read, U("一句话。"));
-	LG_CHECK(beforeTag.replies.isEmpty());
-
-	const auto emptyReply = Parse(U("READ: 一句话。\nREPLY:"));
-	LG_CHECK(emptyReply.replies.isEmpty());
-
-	const auto writing = Parse(U("READ: 一句话。\nREPLY: 好的\nREPLY: 那周"));
-	LG_EQUAL(writing.replies, QStringList({ U("好的"), U("那周") }));
-}
-
-LUCKGRAM_TEST(AiAdvisorParseUntaggedTextIsTheReading) {
-	const auto advice = Parse(U("我看不出你们的关系。\n能多说一点吗？\n"));
-	LG_EQUAL(advice.read, U("我看不出你们的关系。\n能多说一点吗？"));
-	LG_CHECK(advice.replies.isEmpty());
-	LG_CHECK(advice.next.isEmpty());
-
-	const auto word = Parse(U("READ: ok\nReplying late is fine\n"));
-	LG_EQUAL(word.read, U("ok\nReplying late is fine"));
+	const auto advice = Parse(U(" 我看不出你们的关系。\n能多说一点吗？\n"));
+	LG_EQUAL(advice.advice, U("我看不出你们的关系。\n能多说一点吗？"));
+	LG_CHECK(advice.replies.empty());
+	LG_EQUAL(Parse(U("{\"intent\": \"没写完")).advice, U("{\"intent\": \"没写完"));
 }
 
 LUCKGRAM_TEST(AiAdvisorMemoryInRequestOnlyWhenOn) {
@@ -177,30 +184,54 @@ LUCKGRAM_TEST(AiAdvisorMemoryInRequestOnlyWhenOn) {
 		false,
 		U("old note"),
 	});
-	LG_CHECK(!off.contains(U("NOTE:")));
+	LG_CHECK(!off.contains(U("\"note\"")));
 	LG_CHECK(!off.contains(U("old note")));
 
 	const auto first = Request(lines, QString(), U("Me"), 60000, { true, {} });
-	LG_CHECK(first.contains(U("NOTE: one line under 200 characters")));
-	LG_CHECK(!first.contains(U("Your note from last time")));
+	LG_CHECK(first.contains(U("\"note\": \"留给下次的一句话")));
+	LG_CHECK(!first.contains(U("你上次留的备注")));
 
 	const auto again = Request(lines, U("想约她"), U("Me"), 60000, {
 		true,
 		U(" 大学同学，\n上周吵过一次 "),
 	});
-	LG_CHECK(again.contains(U("the messages win): 大学同学， 上周吵过一次\n\nMy note: 想约她")));
+	LG_CHECK(again.contains(U("以聊天为准）：大学同学， 上周吵过一次\n\n我的备注：想约她")));
 }
 
 LUCKGRAM_TEST(AiAdvisorParseMemo) {
 	const auto advice = Parse(U(
-		"READ: ok\nREPLY: 好\nNEXT: 等\nNOTE: 大学同学，\n想修复关系\n"));
-	LG_EQUAL(advice.next, U("等"));
+		"{\"intent\":\"ok\",\"note\":\"大学同学，\\n想修复关系\"}"));
 	LG_EQUAL(advice.memo, U("大学同学， 想修复关系"));
-	LG_CHECK(Parse(U("READ: ok\nNO")).memo.isEmpty());
+	LG_CHECK(Parse(U("{\"intent\":\"ok\"}")).memo.isEmpty());
 
 	const auto longMemo = Parse(
-		U("NOTE: ") + QString(kMaxMemoChars + 30, QChar('m')) + QChar('\n'));
+		U("{\"note\":\"") + QString(kMaxMemoChars + 30, QChar('m')) + U("\"}"));
 	LG_EQUAL(int(longMemo.memo.size()), kMaxMemoChars + 1);
+}
+
+LUCKGRAM_TEST(AiAdvisorRewriteRequestAndReplies) {
+	auto accepted = Advice();
+	accepted.intent = U("想先缓一缓");
+	accepted.strategy = U("降压");
+	accepted.advice = U("不追问时间。");
+	accepted.replies = { { U("好，那你先忙"), U("w"), U("c") }, { U("说\"好\""), QString(), QString() } };
+	const auto request = RewriteRequest(
+		{ In(5, "Alice", "这周忙"), Out("行吧") },
+		U("我"),
+		60000,
+		accepted);
+	LG_CHECK(request.contains(U("更像我本人")));
+	LG_CHECK(request.contains(U("Alice: 这周忙\n我: 行吧")));
+	LG_CHECK(request.contains(U("已接受的判断：想先缓一缓\n做法：降压。不追问时间。")));
+	LG_CHECK(request.endsWith(U("现在的候选：[\"好，那你先忙\",\"说\\\"好\\\"\"]")));
+
+	const auto replies = ParseReplies(U(
+		"```\n{\"replies\":[{\"text\":\"行，你先忙\",\"why\":\"像你\",\"cost\":\"无\"},"
+		"{\"text\":\"\"}]}\n```"));
+	LG_EQUAL(int(replies.size()), 1);
+	LG_EQUAL(replies[0].text, U("行，你先忙"));
+	LG_EQUAL(replies[0].why, U("像你"));
+	LG_CHECK(ParseReplies(U("改不了")).empty());
 }
 
 LUCKGRAM_TEST(AiAdvisorMemosPutFindForget) {
