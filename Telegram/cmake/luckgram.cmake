@@ -169,6 +169,8 @@ PRIVATE
     # D7 AI: ✦ writing menu
     luckgram/ai/ai_advisor.cpp
     luckgram/ai/ai_advisor.h
+    luckgram/ai/ai_advisor_skill.h
+    luckgram/ai/ai_advisor_skill_data.cpp
     luckgram/ai/ai_reply.cpp
     luckgram/ai/ai_reply.h
     luckgram/ai/ai_post.cpp

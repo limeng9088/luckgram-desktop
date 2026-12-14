@@ -362,19 +362,19 @@ namespace {
 	result.push_back({
 		.key = QString::fromLatin1(kAiAdvisor),
 		.group = Group::AI,
-		.titleZh = "关系军师",
+		.titleZh = "狗头军师",
 		.titleEn = "Relationship advisor",
-		.aboutZh = "输入栏「+」和 ✦ 菜单里的「关系军师」：看懂对方的意思，给出做法和 3 条可直接发送或填入的回复",
-		.aboutEn = "\"Relationship advisor\" in the + and ✦ menus: what they may mean, what to do, 3 replies to use",
+		.aboutZh = "输入栏「+」和 ✦ 菜单里的「狗头军师」：按开源技能「狗头军师」的流程和知识库分析这段聊天，给出建议和可直接发送或填入的回复",
+		.aboutEn = "\"Relationship advisor\" in the + and ✦ menus: analyses the chat by the open-source goutoujunshi skill and its references, with advice and replies to send or use",
 		.defaultValue = true,
 	});
 	result.push_back({
 		.key = QString::fromLatin1(kAiAdvisorMemory),
 		.group = Group::AI,
-		.titleZh = "关系军师的记忆",
-		.titleEn = "Advisor memory",
-		.aboutZh = "为每个聊天记住一句关系备注，下次不用重讲；只存在这台电脑，面板里可随时「忘记」，关闭开关会全部删除",
-		.aboutEn = "Keeps one line about each chat's relationship for next time; stored on this computer only, \"Forget\" in the panel, turning this off deletes them all",
+		.titleZh = "狗头军师的画像",
+		.titleEn = "Advisor profiles",
+		.aboutZh = "为每个聊天对象保存画像：你自己写的，加上军师每次分析后自动补充和修正的；只存在这台电脑，面板里可查看、撤销、清空，关闭开关会全部删除",
+		.aboutEn = "Keeps a profile of each person: what you wrote plus what the advisor adds after every analysis; stored on this computer only, you can see, undo and clear it in the panel, turning this off deletes them all",
 		.defaultValue = false,
 		.onToggled = AI::AdvisorMemoryToggled,
 	});
