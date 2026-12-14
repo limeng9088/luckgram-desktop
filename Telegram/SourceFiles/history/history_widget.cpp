@@ -622,7 +622,11 @@ HistoryWidget::HistoryWidget(
 	if (const auto host = Luckgram::Compose::PanelHost::For(_field)) { // Luckgram D7
 		host->reservedHeightValue(
 		) | rpl::skip(1) | rpl::on_next([=] {
-			updateHistoryGeometry();
+			// The panel's height may change inside our own relayout
+			// (a width change): relayout for it after that one is done.
+			crl::on_main(this, [=] {
+				updateHistoryGeometry();
+			});
 		}, lifetime());
 	}
 
