@@ -22,9 +22,13 @@ constexpr auto kIntro = "你是我的关系军师，帮我看懂下面这段聊�
 	"对方可能是朋友、同事、客户、家人、伴侣或正在接触的人：根据聊天和我的备注判断，"
 	"看不出来就直说。\n\n";
 
-constexpr auto kGroup = "这是多人群聊。";
+constexpr auto kGroup = "这是多人群聊：「对方」指最近在和我说话的那个人，"
+	"在 intent 里写出名字，只看和我有关的那几条。";
 
 constexpr auto kRules = "规则：\n"
+	"- 先看最后一条是谁发的。最后一条是我发的，说明对方还没回：intent 写对方现在的状态，"
+	"判断该等还是该补一句；该等就 replies 留空，advice 里说等到什么时候。\n"
+	"- intent 和 advice 要具体到这段聊天里的人和事，不说放到哪段聊天都成立的空话。\n"
 	"- 只有聊天里写出来的才算证据。电话、见面、别的软件里发生了什么都不知道。"
 	"把事实和推测分开，不读心；一次回得慢或回得短不能下结论。\n"
 	"- 站在我这边，同时说实话：如果是我在逼问、冷淡或不讲理，温和地指出来。\n"
@@ -51,7 +55,7 @@ constexpr auto kFormat = "只输出一个 JSON 对象，不要 Markdown、不要
 	"\"unknowns\": [\"还不知道、会改变判断的事，最多两条\"],\n"
 	"\"stop\": \"一句话：发出去后看什么，什么情况下该停\",\n"
 	"\"replies\": [{\"text\": \"我现在可以发的一句话\", \"why\": \"为什么这样回\", "
-	"\"cost\": \"这样回的代价\"}]%1\n"
+	"\"cost\": \"这样回的代价\", \"tag\": \"两到四个字说这条的风格，如 稳妥、主动、轻松\"}]%1\n"
 	"}\n"
 	"confidence 是 0 到 100 的整数，表示你对 intent 的把握，不是成功率。"
 	"replies 给三条做法不同的，最推荐的放第一条；建议不回时给空数组。\n";
@@ -65,7 +69,8 @@ constexpr auto kRewrite = "这一轮只改写候选回复，让它更像我本�
 	"只从聊天里我自己的原话学口吻；没有样本就用朴素口语。"
 	"不靠随机语气词或错字制造差异，已经自然的可以保留。\n"
 	"只输出一个 JSON 对象，不要别的文字：\n"
-	"{\"replies\": [{\"text\": \"...\", \"why\": \"...\", \"cost\": \"...\"}]}\n";
+	"{\"replies\": [{\"text\": \"...\", \"why\": \"...\", \"cost\": \"...\", "
+	"\"tag\": \"...\"}]}\n";
 
 [[nodiscard]] QString Flatten(QString text, int limit) {
 	text = text.trimmed();
@@ -127,6 +132,9 @@ constexpr auto kRewrite = "这一轮只改写候选回复，让它更像我本�
 			reply.cost = Clean(
 				object.value(QStringLiteral("cost")),
 				kMaxFieldChars);
+			reply.tag = Clean(
+				object.value(QStringLiteral("tag")),
+				kMaxStrategyChars);
 		}
 		if (reply.text.size() > kMaxMessageChars) {
 			reply.text = Text::SafeLeft(reply.text, kMaxMessageChars);
@@ -341,7 +349,9 @@ QString Describe(const Advice &advice) {
 	auto replies = QStringList();
 	for (const auto &reply : advice.replies) {
 		replies.push_back(reply.text + QChar('/') + reply.why + QChar('/')
-			+ reply.cost);
+			+ reply.cost + (reply.tag.isEmpty()
+				? QString()
+				: (QChar('/') + reply.tag)));
 	}
 	return QStringLiteral("alert=[%1] intent=[%2] confidence=%3 basis=[%4] "
 		"strategy=[%5] advice=[%6] feeling=[%7] facts=[%8] guesses=[%9] ")

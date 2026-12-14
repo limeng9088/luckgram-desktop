@@ -104,7 +104,8 @@ LUCKGRAM_TEST(AiAdvisorRequestWithAndWithoutNote) {
 		QString(),
 		U("Me"),
 		60000);
-	LG_CHECK(group.contains(U("这是多人群聊。")));
+	LG_CHECK(group.contains(U("这是多人群聊：")));
+	LG_CHECK(group.contains(U("先看最后一条是谁发的")));
 }
 
 LUCKGRAM_TEST(AiAdvisorRequestStaysWithinTheInputLimit) {
@@ -129,7 +130,8 @@ LUCKGRAM_TEST(AiAdvisorParseFullAnswer) {
 		"\"facts\":[\"你提了周六看展\",\"对方说这周忙\",\"三\",\"四\"],"
 		"\"guesses\":[\"可能确实忙\"],\"unknowns\":[],"
 		"\"stop\":\"下周仍不给时间就先停。\","
-		"\"replies\":[{\"text\":\"好，那你先忙\",\"why\":\"不施压\",\"cost\":\"主动权在对方\"},"
+		"\"replies\":[{\"text\":\"好，那你先忙\",\"why\":\"不施压\",\"cost\":\"主动权在对方\","
+		"\"tag\":\"稳妥\"},"
 		"\"等你忙完再约\",{\"text\":\"  \"},{\"text\":\"三\"},{\"text\":\"四\"}]}"));
 	auto expected = Advice();
 	expected.intent = U("可能想先缓一缓。");
@@ -142,9 +144,9 @@ LUCKGRAM_TEST(AiAdvisorParseFullAnswer) {
 	expected.guesses = QStringList{ U("可能确实忙") };
 	expected.stop = U("下周仍不给时间就先停。");
 	expected.replies = {
-		{ U("好，那你先忙"), U("不施压"), U("主动权在对方") },
-		{ U("等你忙完再约"), QString(), QString() },
-		{ U("三"), QString(), QString() },
+		{ U("好，那你先忙"), U("不施压"), U("主动权在对方"), U("稳妥") },
+		{ U("等你忙完再约"), QString(), QString(), QString() },
+		{ U("三"), QString(), QString(), QString() },
 	};
 	LG_EQUAL(Describe(advice), Describe(expected));
 	LG_CHECK(advice == expected);
@@ -214,7 +216,7 @@ LUCKGRAM_TEST(AiAdvisorRewriteRequestAndReplies) {
 	accepted.intent = U("想先缓一缓");
 	accepted.strategy = U("降压");
 	accepted.advice = U("不追问时间。");
-	accepted.replies = { { U("好，那你先忙"), U("w"), U("c") }, { U("说\"好\""), QString(), QString() } };
+	accepted.replies = { { U("好，那你先忙"), U("w"), U("c"), QString() }, { U("说\"好\""), QString(), QString(), QString() } };
 	const auto request = RewriteRequest(
 		{ In(5, "Alice", "这周忙"), Out("行吧") },
 		U("我"),

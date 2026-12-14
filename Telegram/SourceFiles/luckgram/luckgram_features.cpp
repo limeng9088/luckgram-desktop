@@ -364,7 +364,7 @@ namespace {
 		.group = Group::AI,
 		.titleZh = "关系军师",
 		.titleEn = "Relationship advisor",
-		.aboutZh = "输入栏「+」和 ✦ 菜单里的「关系军师」：看懂对方的意思，给出做法和 3 条可填入的回复",
+		.aboutZh = "输入栏「+」和 ✦ 菜单里的「关系军师」：看懂对方的意思，给出做法和 3 条可直接发送或填入的回复",
 		.aboutEn = "\"Relationship advisor\" in the + and ✦ menus: what they may mean, what to do, 3 replies to use",
 		.defaultValue = true,
 	});
