@@ -312,7 +312,9 @@ void AddReply(
 		actions,
 		shown ? Tr("收起理由", "Hide why") : Tr("为什么这样回", "Why this"));
 	// The card is built after its parent is shown: show them explicitly.
-	send->show();
+	// A topic or a comments thread: the host sends to the chat itself,
+	// so there it is fill and copy only.
+	send->setVisible(!host->topicRootId());
 	fill->show();
 	copy->show();
 	why->setVisible(hasWhy);
@@ -320,6 +322,9 @@ void AddReply(
 	actions->widthValue() | rpl::on_next([=](int width) {
 		auto left = 0;
 		for (const auto button : { send, fill, copy, why }) {
+			if (button->isHidden()) {
+				continue;
+			}
 			button->moveToLeft(left, 0, width);
 			left += button->width() + 2 * padding;
 		}
@@ -327,12 +332,17 @@ void AddReply(
 
 	const auto text = reply.text;
 	send->setClickedCallback([=] {
-		if (ChatId(host) != state->peerId) {
+		if (ChatId(host) != state->peerId || host->topicRootId()) {
 			return;
 		}
 		// My own click on this one reply sends it, like the Send button.
+		// Sending clears the field: what I had written there comes back.
 		const auto panel = state->panel;
+		const auto mine = state->note;
 		host->send({ text }, false);
+		if (!mine.text.isEmpty()) {
+			host->setText(mine, false);
+		}
 		host->hidePanel(panel);
 	});
 	fill->setClickedCallback([=] {
