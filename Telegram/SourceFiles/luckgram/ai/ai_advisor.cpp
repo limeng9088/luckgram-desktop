@@ -30,6 +30,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "main/main_session.h"
 #include "ui/painter.h"
 #include "ui/widgets/buttons.h"
+#include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/wrap/vertical_layout.h"
@@ -57,13 +58,13 @@ namespace {
 		QString::fromLatin1(Features::kAiAdvisorMemory));
 }
 
-[[nodiscard]] QString MemosName() {
-	return u"ai_advisor_memos"_q;
+[[nodiscard]] QString BookName() {
+	return u"ai_advisor_portraits"_q;
 }
 
-[[nodiscard]] std::vector<Advisor::Memo> LoadMemos(
-		not_null<Main::Session*> session) {
-	return Advisor::ParseMemos(Storage::ReadAccount(session, MemosName()));
+// One line per chat, before the portraits.
+[[nodiscard]] QString OldMemosName() {
+	return u"ai_advisor_memos"_q;
 }
 
 [[nodiscard]] qint64 ChatId(not_null<WritingHost*> host) {
@@ -71,32 +72,11 @@ namespace {
 	return history ? qint64(history->peer->id.value) : 0;
 }
 
-[[nodiscard]] QString LoadMemo(
-		not_null<WritingHost*> host,
-		qint64 peerId) {
-	return (peerId && MemoryEnabled())
-		? Advisor::FindMemo(LoadMemos(host->session()), peerId)
-		: QString();
-}
-
-void SaveMemo(
-		not_null<WritingHost*> host,
-		qint64 peerId,
-		const QString &text) {
-	if (!peerId) {
-		return;
-	}
-	const auto session = host->session();
-	auto memos = LoadMemos(session);
-	Advisor::PutMemo(memos, {
-		.peerId = peerId,
-		.text = text,
-		.date = QDateTime::currentSecsSinceEpoch(),
-	});
-	Storage::WriteAccount(
-		session,
-		MemosName(),
-		Advisor::SerializeMemos(memos));
+// Nothing is read or kept unless I agreed to it.
+[[nodiscard]] Advisor::Book LoadBook(not_null<WritingHost*> host) {
+	return MemoryEnabled()
+		? Advisor::ParseBook(Storage::ReadAccount(host->session(), BookName()))
+		: Advisor::Book();
 }
 
 [[nodiscard]] bool AdvisorFits(not_null<WritingHost*> host) {
@@ -191,6 +171,12 @@ void SaveMemo(
 }
 
 constexpr auto kMaxBodyHeight = 320;
+constexpr auto kProfileFieldHeight = 110;
+
+enum class Page {
+	Advice,
+	Portrait,
+};
 
 struct PanelState {
 	Api::RequestPtr request;
@@ -201,27 +187,51 @@ struct PanelState {
 	Ui::ScrollArea *scroll = nullptr;
 	Ui::VerticalLayout *body = nullptr;
 	std::vector<QPointer<Ui::RpWidget>> blocks;
-	Ui::LinkButton *forget = nullptr;
+	QPointer<Ui::InputField> aboutMe;
+	QPointer<Ui::InputField> aboutThem;
 	Ui::LinkButton *undo = nullptr;
 	Ui::LinkButton *again = nullptr;
-	Ui::LinkButton *rewrite = nullptr;
-	Ui::LinkButton *details = nullptr;
+	Ui::LinkButton *profile = nullptr;
 	Advisor::Advice advice;
 	std::vector<Advisor::Line> lines;
+	QStringList references;
 	QString status;
-	QString memo;
-	std::set<int> why;
-	bool detailsShown = false;
+	QString me; // What I wrote about myself.
+	Advisor::Portrait portrait; // This person's; kept only if I agreed.
+	std::set<int> more;
+	Page page = Page::Advice;
+	bool updated = false; // This analysis changed the portrait.
 	bool picked = false;
+	bool declined = false; // Said no to keeping it: not asked again here.
+};
+
+struct Link {
+	QString text;
+	Fn<void()> callback;
 };
 
 void Render(not_null<WritingHost*> host, not_null<PanelState*> state);
+void Generate(not_null<WritingHost*> host, not_null<PanelState*> state);
 
 // The click that asks for it may come from a widget Render() deletes.
 void RenderLater(not_null<WritingHost*> host, not_null<PanelState*> state) {
 	crl::on_main(state->panel, [=] {
 		Render(host, state);
 	});
+}
+
+void Persist(not_null<WritingHost*> host, not_null<PanelState*> state) {
+	if (!MemoryEnabled() || !state->peerId) {
+		return;
+	}
+	const auto session = host->session();
+	auto book = LoadBook(host);
+	book.me = Advisor::CleanProfile(state->me);
+	state->portrait.peerId = state->peerId;
+	state->portrait.date = QDateTime::currentSecsSinceEpoch();
+	Advisor::PutPortrait(book, state->portrait);
+	Storage::WriteAccount(session, BookName(), Advisor::SerializeBook(book));
+	Storage::RemoveAccount(session, OldMemosName());
 }
 
 Ui::FlatLabel *AddLabel(
@@ -258,6 +268,53 @@ void AddSection(
 	return result.join(QChar('\n'));
 }
 
+[[nodiscard]] QString Labeled(const QString &label, const QString &text) {
+	return text.isEmpty() ? QString() : (label + text);
+}
+
+[[nodiscard]] QString Rows(QStringList rows) {
+	rows.removeAll(QString());
+	return rows.join(QChar('\n'));
+}
+
+// A row of text links. They are created after the panel is shown, so each
+// one is shown explicitly.
+Ui::RpWidget *AddLinks(
+		not_null<Ui::VerticalLayout*> to,
+		const QMargins &margins,
+		std::vector<Link> links) {
+	const auto padding = st::historySendPadding;
+	const auto row = to->add(object_ptr<Ui::RpWidget>(to), margins);
+	auto buttons = std::vector<not_null<Ui::LinkButton*>>();
+	for (auto &link : links) {
+		const auto button = Ui::CreateChild<Ui::LinkButton>(row, link.text);
+		button->setClickedCallback(std::move(link.callback));
+		button->show();
+		buttons.push_back(button);
+	}
+	if (!buttons.empty()) {
+		row->resize(row->width(), buttons.front()->height());
+	}
+	row->widthValue() | rpl::on_next([=](int width) {
+		auto left = 0;
+		for (const auto &button : buttons) {
+			button->moveToLeft(left, 0, width);
+			left += button->width() + 2 * padding;
+		}
+	}, row->lifetime());
+	return row;
+}
+
+void AddBodyLinks(
+		not_null<PanelState*> state,
+		std::vector<Link> links) {
+	const auto padding = st::historySendPadding;
+	state->blocks.push_back(AddLinks(
+		state->body,
+		QMargins(2 * padding, padding / 2, 2 * padding, 0),
+		std::move(links)));
+}
+
 void AddReply(
 		not_null<WritingHost*> host,
 		not_null<PanelState*> state,
@@ -278,7 +335,7 @@ void AddReply(
 
 	const auto inner = QMargins(padding, padding, padding, 0);
 	const auto pick = (!index && state->advice.replies.size() > 1)
-		? Tr("军师首选", "Advisor's pick")
+		? Tr("首选", "First choice")
 		: QString();
 	const auto caption = (pick.isEmpty() || reply.tag.isEmpty())
 		? (pick + reply.tag)
@@ -295,58 +352,33 @@ void AddReply(
 		object_ptr<Ui::FlatLabel>(card, reply.text, st::luckgramAiTextLabel),
 		inner)->setSelectable(true);
 
-	const auto actions = card->add(
-		object_ptr<Ui::RpWidget>(card),
-		QMargins(padding, padding / 2, padding, padding));
-	const auto send = Ui::CreateChild<Ui::LinkButton>(
-		actions,
-		Tr("发送", "Send"));
-	const auto fill = Ui::CreateChild<Ui::LinkButton>(
-		actions,
-		Tr("填入输入框", "Use this"));
-	const auto copy = Ui::CreateChild<Ui::LinkButton>(
-		actions,
-		Tr("复制", "Copy"));
-	const auto hasWhy = !reply.why.isEmpty() || !reply.cost.isEmpty();
-	const auto shown = state->why.contains(index);
-	const auto why = Ui::CreateChild<Ui::LinkButton>(
-		actions,
-		shown ? Tr("收起理由", "Hide why") : Tr("为什么这样回", "Why this"));
-	// The card is built after its parent is shown: show them explicitly.
+	const auto details = Rows({
+		Labeled(Tr("时机：", "When: "), reply.when),
+		Labeled(Tr("代价：", "Cost: "), reply.cost),
+		Labeled(Tr("后续：", "Then: "), reply.next),
+	});
+	const auto shown = state->more.contains(index);
+	const auto text = reply.text;
+	auto links = std::vector<Link>();
 	// A topic or a comments thread: the host sends to the chat itself,
 	// so there it is fill and copy only.
-	send->setVisible(!host->topicRootId());
-	fill->show();
-	copy->show();
-	why->setVisible(hasWhy);
-	actions->resize(actions->width(), fill->height());
-	actions->widthValue() | rpl::on_next([=](int width) {
-		auto left = 0;
-		for (const auto button : { send, fill, copy, why }) {
-			if (button->isHidden()) {
-				continue;
+	if (!host->topicRootId()) {
+		links.push_back({ Tr("发送", "Send"), [=] {
+			if (ChatId(host) != state->peerId || host->topicRootId()) {
+				return;
 			}
-			button->moveToLeft(left, 0, width);
-			left += button->width() + 2 * padding;
-		}
-	}, actions->lifetime());
-
-	const auto text = reply.text;
-	send->setClickedCallback([=] {
-		if (ChatId(host) != state->peerId || host->topicRootId()) {
-			return;
-		}
-		// My own click on this one reply sends it, like the Send button.
-		// Sending clears the field: what I had written there comes back.
-		const auto panel = state->panel;
-		const auto mine = state->note;
-		host->send({ text }, false);
-		if (!mine.text.isEmpty()) {
-			host->setText(mine, false);
-		}
-		host->hidePanel(panel);
-	});
-	fill->setClickedCallback([=] {
+			// My own click on this one reply sends it, like the Send
+			// button. Sending clears the field: my own text comes back.
+			const auto panel = state->panel;
+			const auto mine = state->note;
+			host->send({ text }, false);
+			if (!mine.text.isEmpty()) {
+				host->setText(mine, false);
+			}
+			host->hidePanel(panel);
+		} });
+	}
+	links.push_back({ Tr("填入输入框", "Use this"), [=] {
 		if (ChatId(host) != state->peerId) {
 			return;
 		}
@@ -354,38 +386,187 @@ void AddReply(
 		host->setText({ text }, !state->picked);
 		state->picked = true;
 		state->undo->show();
-	});
-	copy->setClickedCallback([=] {
+	} });
+	links.push_back({ Tr("复制", "Copy"), [=] {
 		QGuiApplication::clipboard()->setText(text);
 		host->show()->showToast(Tr("已复制", "Copied"));
-	});
-	why->setClickedCallback([=] {
-		if (!state->why.erase(index)) {
-			state->why.insert(index);
-		}
-		RenderLater(host, state);
-	});
-	if (shown && hasWhy) {
-		auto rows = QStringList();
-		if (!reply.why.isEmpty()) {
-			rows.push_back(Tr("理由：", "Why: ") + reply.why);
-		}
-		if (!reply.cost.isEmpty()) {
-			rows.push_back(Tr("代价：", "Cost: ") + reply.cost);
-		}
+	} });
+	if (!details.isEmpty()) {
+		links.push_back({
+			shown ? Tr("收起", "Less") : Tr("时机与后续", "When and then"),
+			[=] {
+				if (!state->more.erase(index)) {
+					state->more.insert(index);
+				}
+				RenderLater(host, state);
+			},
+		});
+	}
+	AddLinks(
+		card,
+		QMargins(padding, padding / 2, padding, padding),
+		std::move(links));
+	if (shown && !details.isEmpty()) {
 		card->add(
 			object_ptr<Ui::FlatLabel>(
 				card,
-				rows.join(QChar('\n')),
+				details,
 				st::luckgramAiSubTextLabel),
 			QMargins(padding, 0, padding, padding));
 	}
 }
 
-void Render(not_null<WritingHost*> host, not_null<PanelState*> state) {
-	for (const auto &block : base::take(state->blocks)) {
-		delete block.data(); // VerticalLayout removes the row.
+[[nodiscard]] QString ReferenceNames(const QStringList &paths) {
+	auto names = QStringList();
+	for (const auto &path : paths) {
+		auto name = path.mid(path.lastIndexOf(QChar('/')) + 1);
+		if (name.endsWith(u".md"_q)) {
+			name.chop(3);
+		}
+		names.push_back(name);
 	}
+	return names.join(Tr("、", ", "));
+}
+
+// The skill's one sentence of consent, before anything is kept.
+void AddConsent(not_null<WritingHost*> host, not_null<PanelState*> state) {
+	const auto padding = st::historySendPadding;
+	AddLabel(
+		state,
+		Tr(
+			"是否允许狗头军师在本机保存精简关系档案？同意后会自动更新，"
+			"每次提示变更，可随时查看、撤销或删除。",
+			"Let the advisor keep a short relationship profile on this "
+			"computer? It updates itself, tells you each change, and you "
+			"can see, undo or delete it at any time."),
+		st::luckgramAiSubTextLabel,
+		padding);
+	AddBodyLinks(state, {
+		{ Tr("允许", "Allow"), [=] {
+			Settings::SetEnabled(
+				QString::fromLatin1(Features::kAiAdvisorMemory),
+				true);
+			Persist(host, state);
+			RenderLater(host, state);
+		} },
+		{ Tr("不用", "No"), [=] {
+			state->declined = true;
+			RenderLater(host, state);
+		} },
+	});
+}
+
+void RenderPortrait(
+		not_null<WritingHost*> host,
+		not_null<PanelState*> state) {
+	const auto padding = st::historySendPadding;
+	const auto margins = QMargins(2 * padding, padding / 2, 2 * padding, 0);
+	const auto addField = [&](const QString &text) {
+		const auto field = state->body->add(
+			object_ptr<Ui::InputField>(
+				state->body,
+				st::defaultInputField,
+				Ui::InputField::Mode::MultiLine,
+				rpl::single(Tr(
+					"不知道可留空，也可以直接讲故事",
+					"Leave blank what you don't know, or just tell the story"))),
+			margins);
+		field->setMaxHeight(style::ConvertScale(kProfileFieldHeight));
+		field->setText(text);
+		state->blocks.push_back(field);
+		return field;
+	};
+	AddLabel(
+		state,
+		Tr(
+			"你：MBTI / 主观综合评分 0–100 / 主要优势和短板",
+			"You: MBTI / your own overall score 0–100 / strengths and "
+			"weak points"),
+		st::luckgramAiSubTextLabel,
+		padding);
+	state->aboutMe = addField(state->me);
+	AddLabel(
+		state,
+		Tr(
+			"对方和这段关系：称呼 / MBTI / 主观综合评分 0–100 / 当前关系；"
+			"怎么认识、发展多久、最近三件关键事件；你的目标（推进、确认、修复、"
+			"比较选择还是退出）",
+			"Them and the two of you: name / MBTI / your own overall score "
+			"0–100 / where you stand; how you met, how long, the last three "
+			"key events; your goal"),
+		st::luckgramAiSubTextLabel,
+		padding);
+	state->aboutThem = addField(state->portrait.mine);
+
+	const auto learned = Advisor::LearnedText(state->portrait.learned);
+	AddSection(
+		state,
+		Tr(
+			"军师学到的（每次分析后自动补充和修正）",
+			"What the advisor learned (updated after every analysis)"),
+		learned.isEmpty()
+			? Tr("还没有，分析一次就会开始记。", "Nothing yet.")
+			: learned);
+	const auto save = [=] {
+		if (state->aboutMe) {
+			state->me = state->aboutMe->getLastText();
+		}
+		if (state->aboutThem) {
+			state->portrait.mine = Advisor::CleanProfile(
+				state->aboutThem->getLastText());
+		}
+		Persist(host, state);
+	};
+	auto links = std::vector<Link>{
+		{ Tr("保存并重新分析", "Save and analyse"), [=] {
+			save();
+			state->page = Page::Advice;
+			crl::on_main(state->panel, [=] {
+				Generate(host, state);
+			});
+		} },
+		{ Tr("返回", "Back"), [=] {
+			state->page = Page::Advice;
+			RenderLater(host, state);
+		} },
+	};
+	if (!learned.isEmpty()) {
+		links.push_back({ Tr("清空学到的", "Clear what was learned"), [=] {
+			save();
+			state->portrait.learned = Advisor::Learned();
+			state->portrait.before = Advisor::Learned();
+			state->portrait.canUndo = false;
+			state->portrait.change = QString();
+			Persist(host, state);
+			RenderLater(host, state);
+		} });
+	}
+	AddBodyLinks(state, std::move(links));
+	if (!MemoryEnabled()) {
+		AddLabel(
+			state,
+			Tr(
+				"还没有允许保存：这些内容只在这一次面板里有效，关掉就没有了。",
+				"Not allowed to keep yet: this lasts only while the panel "
+				"is open."),
+			st::luckgramAiSubTextLabel,
+			padding);
+		AddBodyLinks(state, {
+			{ Tr("允许在本机保存", "Allow keeping it here"), [=] {
+				save();
+				Settings::SetEnabled(
+					QString::fromLatin1(Features::kAiAdvisorMemory),
+					true);
+				Persist(host, state);
+				RenderLater(host, state);
+			} },
+		});
+	}
+}
+
+void RenderAdvice(
+		not_null<WritingHost*> host,
+		not_null<PanelState*> state) {
 	const auto padding = st::historySendPadding;
 	const auto &advice = state->advice;
 	const auto busy = (state->request != nullptr);
@@ -394,6 +575,16 @@ void Render(not_null<WritingHost*> host, not_null<PanelState*> state) {
 	if (!state->status.isEmpty()) {
 		AddLabel(state, state->status, st::luckgramAiSubTextLabel, padding);
 	}
+	if (ready && state->me.isEmpty() && state->portrait.mine.isEmpty()) {
+		AddLabel(
+			state,
+			Tr(
+				"还没有建档，军师先按聊天判断。点下面「画像」补充你和对方的情况会更准。",
+				"No profile yet: this goes by the chat alone. \"Profile\" "
+				"below makes it better."),
+			st::luckgramAiSubTextLabel,
+			padding);
+	}
 	if (!advice.alert.isEmpty()) {
 		AddLabel(
 			state,
@@ -401,83 +592,128 @@ void Render(not_null<WritingHost*> host, not_null<PanelState*> state) {
 			st::luckgramAiTextLabel,
 			padding)->setTextColorOverride(st::attentionButtonFg->c);
 	}
-	if (!advice.intent.isEmpty()) {
-		AddSection(
-			state,
-			Tr("对方可能的意图", "What they may mean"),
-			advice.intent);
-		auto rows = QStringList();
-		if (advice.confidence >= 0) {
-			rows.push_back(Tr("判断把握 · ", "Confidence · ")
-				+ QString::number(advice.confidence)
-				+ Tr("%（模型估计）", "% (model's estimate)"));
-		}
-		if (!advice.basis.isEmpty()) {
-			rows.push_back(Tr("依据：", "Based on: ") + advice.basis);
-		}
-		if (!rows.isEmpty()) {
-			AddLabel(
-				state,
-				rows.join(QChar('\n')),
-				st::luckgramAiSubTextLabel,
-				padding / 2);
-		}
-	}
+	// The skill's five steps, in its order.
+	AddSection(state, Tr("一、情绪落地", "1. Feelings first"), advice.feeling);
 	AddSection(
 		state,
-		advice.strategy.isEmpty()
-			? Tr("军师建议", "Advice")
-			: (Tr("军师建议 · ", "Advice · ") + advice.strategy),
-		advice.advice);
+		Tr("二、事实拆分 · 已知事实", "2. Facts"),
+		Bullets(advice.facts));
+	AddSection(state, Tr("合理推测", "Guesses"), Bullets(advice.guesses));
+	AddSection(
+		state,
+		Tr("关键未知", "Still unknown"),
+		Bullets(advice.unknowns));
+	AddSection(
+		state,
+		Tr("三、利益判断", "3. What serves you"),
+		advice.judgment);
+	AddSection(
+		state,
+		Tr("四、明确建议", "4. The advice"),
+		Rows({ advice.pick, Bullets(advice.reasons) }));
 	for (auto i = 0, count = int(advice.replies.size()); i != count; ++i) {
 		AddReply(host, state, i);
 	}
-	if (ready && advice.replies.empty() && !advice.intent.isEmpty()) {
+	if (ready && advice.replies.empty() && !advice.pick.isEmpty()) {
 		AddLabel(
 			state,
-			Tr("这一轮建议先不回。", "The advice is not to reply for now."),
+			Tr("这一轮没有建议发的话。", "Nothing to send this round."),
 			st::luckgramAiSubTextLabel,
 			padding);
 	}
-	if (state->detailsShown) {
+	AddSection(
+		state,
+		Tr("五、行动收束", "5. What now"),
+		Rows({
+			Labeled(Tr("现在做：", "Now: "), advice.action),
+			Labeled(Tr("观察与停止：", "Watch and stop: "), advice.window),
+			Labeled(Tr("回来告诉我：", "Come back with: "), advice.signal),
+		}));
+	if (!advice.questions.isEmpty()) {
 		AddSection(
 			state,
-			Tr("先照顾好自己的感受", "Your own feelings first"),
-			advice.feeling);
-		AddSection(state, Tr("已知事实", "Facts"), Bullets(advice.facts));
-		AddSection(state, Tr("合理推测", "Guesses"), Bullets(advice.guesses));
-		AddSection(
-			state,
-			Tr("仍然未知", "Still unknown"),
-			Bullets(advice.unknowns));
-		AddSection(state, Tr("什么时候停", "When to stop"), advice.stop);
-	}
-	if (!state->memo.isEmpty()) {
+			Tr("军师想问你", "The advisor asks"),
+			Bullets(advice.questions));
 		AddLabel(
 			state,
-			Tr("已记住：", "Remembered: ") + state->memo,
+			Tr(
+				"在「画像」里补充，或把回答写在输入框里再点「重新分析」。",
+				"Answer in \"Profile\", or write it in the field and "
+				"analyse again."),
 			st::luckgramAiSubTextLabel,
-			padding);
+			padding / 2);
+	}
+	if (ready) {
+		if (state->updated && state->portrait.canUndo) {
+			AddLabel(
+				state,
+				Tr("画像更新：", "Profile updated: ")
+					+ (state->portrait.change.isEmpty()
+						? Tr("已按这次分析补充", "from this analysis")
+						: state->portrait.change)
+					+ (MemoryEnabled()
+						? QString()
+						: Tr("（未保存）", " (not kept)")),
+				st::luckgramAiSubTextLabel,
+				padding);
+			AddBodyLinks(state, {
+				{ Tr("撤销这次更新", "Undo this update"), [=] {
+					state->updated = false;
+					Advisor::UndoLearn(state->portrait);
+					Persist(host, state);
+					RenderLater(host, state);
+				} },
+				{ Tr("看画像", "See the profile"), [=] {
+					state->page = Page::Portrait;
+					RenderLater(host, state);
+				} },
+			});
+		}
+		if (!MemoryEnabled()
+			&& !state->declined
+			&& !state->portrait.empty()) {
+			AddConsent(host, state);
+		}
+		if (!state->references.isEmpty()) {
+			AddLabel(
+				state,
+				Tr("本次参考：", "References: ")
+					+ ReferenceNames(state->references),
+				st::luckgramAiSubTextLabel,
+				padding);
+		}
 	}
 	AddLabel(
 		state,
 		Tr(
-			"AI 生成，可能有误。只有你点「发送」或自己发出去才会发，不会自动发送。",
+			"AI 生成，可能有误。只有你点「发送」或自己发出去才会发，不会自动发送。"
+			"按开源技能「狗头军师」（MIT）工作。",
 			"AI generated, may be wrong. Nothing is sent unless you press "
-			"Send or send it yourself."),
+			"Send or send it yourself. Works by the open-source skill "
+			"goutoujunshi (MIT)."),
 		st::luckgramAiSubTextLabel,
 		padding);
+}
+
+void Render(not_null<WritingHost*> host, not_null<PanelState*> state) {
+	for (const auto &block : base::take(state->blocks)) {
+		delete block.data(); // VerticalLayout removes the row.
+	}
+	const auto padding = st::historySendPadding;
+	const auto portrait = (state->page == Page::Portrait);
+	if (portrait) {
+		RenderPortrait(host, state);
+	} else {
+		RenderAdvice(host, state);
+	}
 	const auto bottom = state->body->add(object_ptr<Ui::RpWidget>(state->body));
 	bottom->resize(bottom->width(), padding);
 	state->blocks.push_back(bottom);
 
-	state->forget->setVisible(!state->memo.isEmpty());
+	const auto busy = (state->request != nullptr);
+	state->again->setVisible(!portrait);
 	state->again->setEnabled(!busy);
-	state->rewrite->setVisible(ready && !advice.replies.empty());
-	state->details->setVisible(ready && Advisor::HasDetails(advice));
-	state->details->setText(state->detailsShown
-		? Tr("收起分析", "Less")
-		: Tr("详细分析", "Details"));
+	state->profile->setVisible(!portrait && !busy);
 	state->body->resizeToWidth(state->scroll->width());
 }
 
@@ -504,27 +740,18 @@ void Fail(
 		kDefaultMaxInputChars));
 }
 
-void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
-	if (const auto request = base::take(state->request)) {
-		request->cancel();
-	}
-	const auto history = host->history();
-	if (!history || ChatId(host) != state->peerId) {
-		host->hidePanel(state->panel);
-		return;
-	}
-	const auto peerId = state->peerId;
-	const auto memory = Advisor::Memory{
-		.on = MemoryEnabled(),
-		.previous = LoadMemo(host, peerId),
+[[nodiscard]] Advisor::Background BackgroundOf(not_null<PanelState*> state) {
+	return {
+		.me = state->me,
+		.them = state->portrait.mine,
+		.learned = state->portrait.learned,
+		.saved = MemoryEnabled(),
 	};
-	state->advice = Advisor::Advice();
-	state->why.clear();
-	state->detailsShown = false;
-	state->memo = memory.previous;
-	state->lines = Lines(history, host->topicRootId());
-	state->status = Tr("正在看这段聊天…", "Reading the chat…");
+}
 
+// Step two: the skill, the chosen references, the five steps.
+void Analyse(not_null<WritingHost*> host, not_null<PanelState*> state) {
+	state->status = Tr("正在按狗头军师分析…", "Analysing…");
 	const auto panel = state->panel;
 	state->request = Chat(
 		Args(Advisor::Request(
@@ -532,9 +759,10 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
 			state->note.text,
 			Me(),
 			InputLimit(),
-			memory)),
+			BackgroundOf(state),
+			state->references)),
 		crl::guard(panel, [=](QString, QString soFar) {
-			const auto status = Tr("正在分析…已写 ", "Thinking… ")
+			const auto status = Tr("正在按狗头军师分析…已写 ", "Analysing… ")
 				+ QString::number((soFar.size() / 50) * 50)
 				+ Tr(" 字", " characters");
 			if (state->status != status) {
@@ -548,9 +776,15 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
 			state->status = (state->advice == Advisor::Advice())
 				? Tr("没有得到建议，请重新分析", "No advice. Please try again")
 				: QString();
-			if (memory.on && !state->advice.memo.isEmpty()) {
-				SaveMemo(host, peerId, state->advice.memo);
-				state->memo = LoadMemo(host, peerId);
+			if (state->advice.hasLearned) {
+				// The portrait grows with every analysis.
+				const auto before = state->portrait.learned;
+				Advisor::Learn(
+					state->portrait,
+					state->advice.learned,
+					state->advice.change);
+				state->updated = !(before == state->portrait.learned);
+				Persist(host, state);
 			}
 			Render(host, state);
 		}),
@@ -560,36 +794,40 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
 	Render(host, state);
 }
 
-void Rewrite(not_null<WritingHost*> host, not_null<PanelState*> state) {
-	if (state->request || state->advice.replies.empty()) {
-		return;
-	} else if (ChatId(host) != state->peerId) {
+// Step one, the skill's 按需加载: which references this problem needs.
+void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
+	if (const auto request = base::take(state->request)) {
+		request->cancel();
+	}
+	const auto history = host->history();
+	if (!history || ChatId(host) != state->peerId) {
 		host->hidePanel(state->panel);
 		return;
 	}
-	state->status = Tr("正在改得更像你…", "Rewriting in your voice…");
+	state->advice = Advisor::Advice();
+	state->references = QStringList();
+	state->updated = false;
+	state->more.clear();
+	state->page = Page::Advice;
+	state->lines = Lines(history, host->topicRootId());
+	state->status = Tr(
+		"正在看这段聊天，挑需要的参考…",
+		"Reading the chat, choosing references…");
+
 	const auto panel = state->panel;
 	state->request = Chat(
-		Args(Advisor::RewriteRequest(
+		Args(Advisor::RouteRequest(
 			state->lines,
+			state->note.text,
 			Me(),
 			InputLimit(),
-			state->advice)),
+			BackgroundOf(state))),
 		crl::guard(panel, [=](QString, QString) {
 		}),
 		crl::guard(panel, [=](QString text) {
 			state->request = nullptr;
-			auto replies = Advisor::ParseReplies(text);
-			if (replies.empty()) {
-				state->status = Tr(
-					"改写没有返回候选，已保留原回复",
-					"No rewrite came back; the replies are unchanged");
-			} else {
-				state->status = QString();
-				state->advice.replies = std::move(replies);
-				state->why.clear();
-			}
-			Render(host, state);
+			state->references = Advisor::ParseRoute(text);
+			Analyse(host, state);
 		}),
 		crl::guard(panel, [=](Api::Error error) {
 			Fail(host, state, Api::ErrorText(error.code));
@@ -604,6 +842,11 @@ void ShowPanel(not_null<WritingHost*> host) {
 	state->note = host->text();
 	state->peerId = ChatId(host);
 	state->panel = raw;
+	{
+		const auto book = LoadBook(host);
+		state->me = book.me;
+		state->portrait = Advisor::FindPortrait(book, state->peerId);
+	}
 	raw->lifetime().add([=] {
 		if (const auto request = base::take(state->request)) {
 			request->cancel();
@@ -621,7 +864,7 @@ void ShowPanel(not_null<WritingHost*> host) {
 	header->resize(header->width(), st::historyReplyHeight * 3 / 4);
 	const auto title = Ui::CreateChild<Ui::FlatLabel>(
 		header,
-		Tr("关系军师", "Relationship advisor")
+		Tr("狗头军师", "Advisor")
 			+ (history
 				? (QString::fromUtf8(" · ") + history->peer->shortName())
 				: QString()),
@@ -630,10 +873,6 @@ void ShowPanel(not_null<WritingHost*> host) {
 		header,
 		Tr("撤销填入", "Undo"));
 	state->undo->hide();
-	state->forget = Ui::CreateChild<Ui::LinkButton>(
-		header,
-		Tr("忘记备注", "Forget"));
-	state->forget->hide();
 	const auto close = Ui::CreateChild<Ui::LinkButton>(header, u"✕"_q);
 	header->widthValue() | rpl::on_next([=](int width) {
 		const auto top = [&](not_null<QWidget*> w) {
@@ -643,8 +882,6 @@ void ShowPanel(not_null<WritingHost*> host) {
 		close->moveToRight(right, top(close), width);
 		right += close->width() + 2 * padding;
 		state->undo->moveToRight(right, top(state->undo), width);
-		right += state->undo->width() + 2 * padding;
-		state->forget->moveToRight(right, top(state->forget), width);
 		title->moveToLeft(2 * padding, top(title), width);
 	}, header->lifetime());
 
@@ -673,21 +910,12 @@ void ShowPanel(not_null<WritingHost*> host) {
 	state->again = Ui::CreateChild<Ui::LinkButton>(
 		footer,
 		Tr("重新分析", "Analyse again"));
-	state->rewrite = Ui::CreateChild<Ui::LinkButton>(
+	state->profile = Ui::CreateChild<Ui::LinkButton>(
 		footer,
-		Tr("更像我一点", "More like me"));
-	state->details = Ui::CreateChild<Ui::LinkButton>(
-		footer,
-		Tr("详细分析", "Details"));
-	state->rewrite->hide();
-	state->details->hide();
+		Tr("画像", "Profile"));
 	footer->widthValue() | rpl::on_next([=](int width) {
 		auto left = 2 * padding;
-		for (const auto button : {
-			state->again,
-			state->rewrite,
-			state->details,
-		}) {
+		for (const auto button : { state->again, state->profile }) {
 			button->moveToLeft(
 				left,
 				(footer->height() - button->height()) / 2,
@@ -704,19 +932,16 @@ void ShowPanel(not_null<WritingHost*> host) {
 		state->picked = false;
 		state->undo->hide();
 	});
-	state->forget->setClickedCallback([=] {
-		SaveMemo(host, state->peerId, QString());
-		state->memo = QString();
-		Render(host, state);
-	});
 	state->again->setClickedCallback([=] {
+		// What I wrote in the field since is my note for this round,
+		// unless it is a reply I filled in from here.
+		if (!state->picked && ChatId(host) == state->peerId) {
+			state->note = host->text();
+		}
 		Generate(host, state);
 	});
-	state->rewrite->setClickedCallback([=] {
-		Rewrite(host, state);
-	});
-	state->details->setClickedCallback([=] {
-		state->detailsShown = !state->detailsShown;
+	state->profile->setClickedCallback([=] {
+		state->page = Page::Portrait;
 		Render(host, state);
 	});
 	close->setClickedCallback([=] {
@@ -738,14 +963,15 @@ void AdvisorMemoryToggled(bool enabled) {
 		return;
 	}
 	for (const auto &[index, account] : Core::App().domain().accounts()) {
-		Storage::RemoveAccount(account.get(), MemosName());
+		Storage::RemoveAccount(account.get(), BookName());
+		Storage::RemoveAccount(account.get(), OldMemosName());
 	}
 }
 
 void RegisterAdvisorItem() {
 	RegisterWritingItem({
 		.id = u"ai_advisor"_q,
-		.titleZh = "关系军师",
+		.titleZh = "狗头军师",
 		.titleEn = "Relationship advisor",
 		.icon = &st::menuIconProfile,
 		.order = Advisor::kMenuOrder,

@@ -117,6 +117,8 @@ PRIVATE
     # D7 AI (mobile 18-24, 30)
     luckgram/ai/ai_advisor_logic.cpp
     luckgram/ai/ai_advisor_logic.h
+    luckgram/ai/ai_advisor_skill.h
+    luckgram/ai/ai_advisor_skill_data.cpp
     luckgram/ai/ai_agents_logic.cpp
     luckgram/ai/ai_agents_logic.h
     luckgram/ai/ai_compose_logic.cpp
