@@ -60,28 +60,61 @@ PanelHost *PanelHost::For(not_null<Ui::InputField*> field) {
 
 Ui::RpWidget *PanelHost::show(object_ptr<Ui::RpWidget> panel) {
 	Destroy(_panel);
+	_reserve = false;
 	const auto raw = panel.release();
 	if (!raw) {
+		refreshReserved();
 		return nullptr;
 	}
 	raw->setParent(_anchor->parentWidget());
 	_panel.reset(raw);
 	raw->heightValue(
 	) | rpl::skip(1) | rpl::on_next([=] {
+		refreshReserved();
 		updateGeometry();
 	}, raw->lifetime());
+	refreshReserved();
 	updateGeometry();
 	return raw;
 }
 
 void PanelHost::hide(not_null<Ui::RpWidget*> panel) {
 	if (_panel.get() == panel.get()) {
-		Destroy(_panel);
+		hide();
 	}
 }
 
 void PanelHost::hide() {
 	Destroy(_panel);
+	_reserve = false;
+	refreshReserved();
+}
+
+void PanelHost::reserve(not_null<Ui::RpWidget*> panel) {
+	if (_panel.get() == panel.get() && !_reserve) {
+		_reserve = true;
+		refreshReserved();
+	}
+}
+
+int PanelHost::reservedHeight() const {
+	return _reserved.current();
+}
+
+rpl::producer<int> PanelHost::reservedHeightValue() const {
+	return _reserved.value();
+}
+
+void PanelHost::setApplied(int height) {
+	if (_applied != height) {
+		_applied = height;
+		updateGeometry();
+	}
+}
+
+void PanelHost::refreshReserved() {
+	const auto panel = _panel.get();
+	_reserved = (panel && _reserve) ? panel->height() : 0;
 }
 
 Ui::RpWidget *PanelHost::current() const {
@@ -97,16 +130,26 @@ void PanelHost::updateGeometry() {
 	if (_anchor->isHidden()) {
 		panel->hide();
 	} else {
+		// Its new height may make the host move the anchor at once.
+		panel->resizeToWidth(_anchor->width());
 		const auto geometry = _anchor->geometry();
-		panel->resizeToWidth(geometry.width());
 		const auto bottom = (_how == PanelAnchor::Bottom)
-			? (geometry.y() + geometry.height())
+			? (geometry.y() + geometry.height() + _applied)
 			: geometry.y();
 		panel->move(geometry.x(), bottom - panel->height());
 		panel->show();
 		panel->raise();
 	}
 	_updating = false;
+}
+
+void ReservePanelSpace(not_null<Ui::RpWidget*> panel) {
+	for (const auto &entry : Hosts()) {
+		if (entry.second->current() == panel.get()) {
+			entry.second->reserve(panel);
+			return;
+		}
+	}
 }
 
 void AttachPanelHost(

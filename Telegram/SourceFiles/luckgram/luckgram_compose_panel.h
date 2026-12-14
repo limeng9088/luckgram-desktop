@@ -10,6 +10,9 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 
 #include <QtCore/QPointer>
 
+#include <rpl/producer.h>
+#include <rpl/variable.h>
+
 namespace Ui {
 class RpWidget;
 class InputField;
@@ -20,6 +23,11 @@ class InputField;
 // One panel at a time. It floats over the bottom of the message list, right
 // above the compose area (and above the reply / forward preview), full
 // width of that area; the panel decides its own height.
+//
+// A tall panel may ask for its own room instead (ReservePanelSpace): a host
+// that can give it (HistoryWidget) shortens the message list by the panel's
+// height, so the latest messages stay visible above the panel. Other hosts
+// keep it floating.
 //
 // Hosts attach once with one line:
 //   HistoryWidget:   AttachPanelHost(_field, _scroll, PanelAnchor::Bottom);
@@ -50,16 +58,30 @@ public:
 	void hide();
 	[[nodiscard]] Ui::RpWidget *current() const;
 
+	// The height the shown panel asks the host to free below the anchor.
+	void reserve(not_null<Ui::RpWidget*> panel);
+	[[nodiscard]] int reservedHeight() const;
+	[[nodiscard]] rpl::producer<int> reservedHeightValue() const;
+	// How much of it the host really freed: the panel sits that much lower.
+	void setApplied(int height);
+
 private:
 	void updateGeometry();
+	void refreshReserved();
 
 	const not_null<QWidget*> _anchor;
 	const PanelAnchor _how;
 	QPointer<QObject> _filter;
 	base::unique_qptr<Ui::RpWidget> _panel;
+	rpl::variable<int> _reserved = 0;
+	int _applied = 0;
+	bool _reserve = false;
 	bool _updating = false;
 
 };
+
+// The shown panel gets its own room where the host can give it.
+void ReservePanelSpace(not_null<Ui::RpWidget*> panel);
 
 // Destroyed with the field.
 void AttachPanelHost(

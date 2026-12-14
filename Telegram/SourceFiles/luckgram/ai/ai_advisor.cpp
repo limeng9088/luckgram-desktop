@@ -20,6 +20,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "luckgram/ai/ai_writing_registry.h"
 #include "luckgram/luckgram_ai.h"
 #include "luckgram/luckgram_api.h"
+#include "luckgram/luckgram_compose_panel.h"
 #include "luckgram/luckgram_features.h"
 #include "luckgram/luckgram_settings.h"
 #include "luckgram/luckgram_storage.h"
@@ -189,7 +190,7 @@ void SaveMemo(
 	return result;
 }
 
-constexpr auto kMaxBodyHeight = 400;
+constexpr auto kMaxBodyHeight = 320;
 
 struct PanelState {
 	Api::RequestPtr request;
@@ -723,6 +724,8 @@ void ShowPanel(not_null<WritingHost*> host) {
 	});
 
 	host->showPanel(std::move(panel));
+	// Tall: the latest messages stay visible above it where the host can.
+	Luckgram::Compose::ReservePanelSpace(raw);
 	Generate(host, state);
 }
 
