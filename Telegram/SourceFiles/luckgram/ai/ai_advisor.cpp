@@ -15,7 +15,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/view/history_view_element.h"
-#include "base/flat_set.h"
+#include "base/flat_map.h"
 #include "base/weak_ptr.h"
 #include "luckgram/ai/ai_advisor_logic.h"
 #include "luckgram/ai/ai_advisor_skill.h"
@@ -1052,9 +1052,34 @@ struct Built {
 	return { std::move(panel), state, std::move(setHeight) };
 }
 
+class ColumnSection;
+
+// The window keeps three columns for the advisor from the moment it is
+// asked for (nullptr) and while its section lives.
 [[nodiscard]] auto &ColumnsWanted() {
-	static auto result = base::flat_set<const Window::SessionController*>();
+	static auto result = base::flat_map<
+		const Window::SessionController*,
+		ColumnSection*>();
 	return result;
+}
+
+void SetColumn(
+		const Window::SessionController *controller,
+		ColumnSection *section) {
+	auto &map = ColumnsWanted();
+	const auto i = map.find(controller);
+	if (i != end(map)) {
+		i->second = section;
+	} else {
+		map.emplace(controller, section);
+	}
+}
+
+[[nodiscard]] ColumnSection *ColumnOf(
+		const Window::SessionController *controller) {
+	const auto &map = ColumnsWanted();
+	const auto i = map.find(controller);
+	return (i != end(map)) ? i->second : nullptr;
 }
 
 // After the click that asks for it: it destroys the column.
@@ -1105,12 +1130,16 @@ public:
 		return QRect(mapToGlobal(QPoint()), size());
 	}
 
+	// Asked for again while it is open: the same column, a new analysis.
+	void again();
+
 protected:
 	void resizeEvent(QResizeEvent *e) override;
 
 private:
 	QPointer<Ui::VerticalLayout> _content;
 	Fn<void(int)> _setHeight;
+	Fn<void()> _again;
 
 };
 
@@ -1158,8 +1187,18 @@ ColumnSection::ColumnSection(
 		_content->setParent(this);
 		_content->show();
 		_setHeight = std::move(built.setHeight);
-		Generate(strong, built.state);
+		const auto state = built.state;
+		_again = crl::guard(_content.data(), [=] {
+			if (const auto alive = state->host.get()) {
+				if (!state->picked && ChatId(alive) == state->peerId) {
+					state->note = alive->text();
+				}
+				Generate(alive, state);
+			}
+		});
+		Generate(strong, state);
 	}
+	SetColumn(controller.get(), this);
 	// It is about one chat: another one closes it.
 	controller->activeChatChanges() | rpl::on_next([=] {
 		close();
@@ -1168,12 +1207,19 @@ ColumnSection::ColumnSection(
 
 ColumnSection::~ColumnSection() {
 	// Replaced by the info column, or the window got narrow.
+	// Not when a newer column of ours already took the place.
 	const auto raw = controller().get();
-	if (ColumnsWanted().contains(raw)) {
+	if (ColumnOf(raw) == this) {
 		ColumnsWanted().remove(raw);
 		crl::on_main(raw, [=] {
 			raw->updateColumnLayout();
 		});
+	}
+}
+
+void ColumnSection::again() {
+	if (_again) {
+		_again();
 	}
 }
 
@@ -1194,20 +1240,32 @@ void ColumnSection::resizeEvent(QResizeEvent *e) {
 		return false;
 	}
 	const auto raw = controller;
+	if (const auto shown = ColumnOf(raw)) {
+		shown->again();
+		return true;
+	} else if (ColumnsWanted().contains(raw)) {
+		return true; // Being opened right now.
+	}
+	// Three columns already: the info or the emoji column is there.
 	const auto other = raw->adaptive().isThreeColumn();
-	ColumnsWanted().emplace(raw);
+	SetColumn(raw, nullptr);
 	if (!raw->adaptive().isThreeColumn()) {
 		raw->resizeForThirdSection();
 		raw->updateColumnLayout();
 	}
-	if (!raw->adaptive().isThreeColumn()) {
+	if (raw->adaptive().isThreeColumn()) {
+		raw->showSection(
+			std::make_shared<ColumnMemento>(
+				base::make_weak(host.get()),
+				other),
+			Window::SectionShow().withThirdColumn());
+	}
+	if (!ColumnOf(raw)) {
+		// No third column after all: above the field then.
 		ColumnsWanted().remove(raw);
 		raw->updateColumnLayout();
 		return false;
 	}
-	raw->showSection(
-		std::make_shared<ColumnMemento>(base::make_weak(host.get()), other),
-		Window::SectionShow().withThirdColumn());
 	return true;
 }
 
