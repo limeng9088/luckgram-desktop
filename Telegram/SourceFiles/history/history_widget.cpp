@@ -619,6 +619,12 @@ HistoryWidget::HistoryWidget(
 		_send.get(),
 		[=] { updateFieldSize(); });
 	Luckgram::Compose::AttachPanelHost(_field, _scroll.data(), Luckgram::Compose::PanelAnchor::Bottom); // Luckgram D7
+	if (const auto host = Luckgram::Compose::PanelHost::For(_field)) { // Luckgram D7
+		host->reservedHeightValue(
+		) | rpl::skip(1) | rpl::on_next([=] {
+			updateHistoryGeometry();
+		}, lifetime());
+	}
 
 	_fieldCharsCountManager.limitExceeds(
 	) | rpl::on_next([=] {
@@ -8859,6 +8865,17 @@ void HistoryWidget::updateHistoryGeometry(
 		if (_kbShown) {
 			newScrollHeight -= _kbScroll->height();
 		}
+	}
+	if (const auto host = Luckgram::Compose::PanelHost::For(_field)) { // Luckgram D7
+		// A panel that asked for its own room gets it while a few
+		// messages still fit above it; otherwise it floats as before.
+		const auto wanted = host->reservedHeight();
+		const auto given = (newScrollHeight - wanted
+			>= 3 * st::historyReplyHeight)
+			? wanted
+			: 0;
+		newScrollHeight -= given;
+		host->setApplied(given);
 	}
 	if (newScrollHeight <= 0) {
 		return;
