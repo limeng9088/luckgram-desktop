@@ -189,7 +189,7 @@ void SaveMemo(
 	return result;
 }
 
-constexpr auto kMaxBodyHeight = 320;
+constexpr auto kMaxBodyHeight = 400;
 
 struct PanelState {
 	Api::RequestPtr request;
@@ -276,11 +276,17 @@ void AddReply(
 	}, card->lifetime());
 
 	const auto inner = QMargins(padding, padding, padding, 0);
-	if (!index && state->advice.replies.size() > 1) {
+	const auto pick = (!index && state->advice.replies.size() > 1)
+		? Tr("军师首选", "Advisor's pick")
+		: QString();
+	const auto caption = (pick.isEmpty() || reply.tag.isEmpty())
+		? (pick + reply.tag)
+		: (pick + QString::fromUtf8(" · ") + reply.tag);
+	if (!caption.isEmpty()) {
 		card->add(
 			object_ptr<Ui::FlatLabel>(
 				card,
-				Tr("军师首选", "Advisor's pick"),
+				caption,
 				st::luckgramAiSubTextLabel),
 			inner);
 	}
@@ -291,6 +297,9 @@ void AddReply(
 	const auto actions = card->add(
 		object_ptr<Ui::RpWidget>(card),
 		QMargins(padding, padding / 2, padding, padding));
+	const auto send = Ui::CreateChild<Ui::LinkButton>(
+		actions,
+		Tr("发送", "Send"));
 	const auto fill = Ui::CreateChild<Ui::LinkButton>(
 		actions,
 		Tr("填入输入框", "Use this"));
@@ -302,17 +311,30 @@ void AddReply(
 	const auto why = Ui::CreateChild<Ui::LinkButton>(
 		actions,
 		shown ? Tr("收起理由", "Hide why") : Tr("为什么这样回", "Why this"));
+	// The card is built after its parent is shown: show them explicitly.
+	send->show();
+	fill->show();
+	copy->show();
 	why->setVisible(hasWhy);
 	actions->resize(actions->width(), fill->height());
 	actions->widthValue() | rpl::on_next([=](int width) {
 		auto left = 0;
-		for (const auto button : { fill, copy, why }) {
+		for (const auto button : { send, fill, copy, why }) {
 			button->moveToLeft(left, 0, width);
 			left += button->width() + 2 * padding;
 		}
 	}, actions->lifetime());
 
 	const auto text = reply.text;
+	send->setClickedCallback([=] {
+		if (ChatId(host) != state->peerId) {
+			return;
+		}
+		// My own click on this one reply sends it, like the Send button.
+		const auto panel = state->panel;
+		host->send({ text }, false);
+		host->hidePanel(panel);
+	});
 	fill->setClickedCallback([=] {
 		if (ChatId(host) != state->peerId) {
 			return;
@@ -429,9 +451,9 @@ void Render(not_null<WritingHost*> host, not_null<PanelState*> state) {
 	AddLabel(
 		state,
 		Tr(
-			"AI 生成，可能有误。回复只会填进输入框，由你自己决定发不发。",
-			"AI generated, may be wrong. A reply only fills the field; "
-			"sending is up to you."),
+			"AI 生成，可能有误。只有你点「发送」或自己发出去才会发，不会自动发送。",
+			"AI generated, may be wrong. Nothing is sent unless you press "
+			"Send or send it yourself."),
 		st::luckgramAiSubTextLabel,
 		padding);
 	const auto bottom = state->body->add(object_ptr<Ui::RpWidget>(state->body));

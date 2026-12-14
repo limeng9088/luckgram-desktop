@@ -59,9 +59,13 @@ struct Reply {
 	QString text;
 	QString why;
 	QString cost;
+	QString tag; // Its manner in a couple of words.
 
 	friend inline bool operator==(const Reply &a, const Reply &b) {
-		return (a.text == b.text) && (a.why == b.why) && (a.cost == b.cost);
+		return (a.text == b.text)
+			&& (a.why == b.why)
+			&& (a.cost == b.cost)
+			&& (a.tag == b.tag);
 	}
 };
 
