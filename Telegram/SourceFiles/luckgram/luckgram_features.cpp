@@ -359,6 +359,15 @@ namespace {
 		.defaultValue = true,
 	});
 	result.push_back({
+		.key = QString::fromLatin1(kAiAdvisor),
+		.group = Group::AI,
+		.titleZh = "关系军师",
+		.titleEn = "Relationship advisor",
+		.aboutZh = "✦ 菜单里的「关系军师」：看懂你和对方的聊天，给出判断和 3 条可发送的回复",
+		.aboutEn = "\"Relationship advisor\" in the ✦ menu: reads the chat, tells you where things stand, 3 replies",
+		.defaultValue = true,
+	});
+	result.push_back({
 		.key = QString::fromLatin1(kAiSummary),
 		.group = Group::AI,
 		.titleZh = "聊天总结",

@@ -115,6 +115,8 @@ PRIVATE
     luckgram/tests/luckgram_d9_tests.cpp
 
     # D7 AI (mobile 18-24, 30)
+    luckgram/ai/ai_advisor_logic.cpp
+    luckgram/ai/ai_advisor_logic.h
     luckgram/ai/ai_agents_logic.cpp
     luckgram/ai/ai_agents_logic.h
     luckgram/ai/ai_compose_logic.cpp
@@ -131,6 +133,7 @@ PRIVATE
     luckgram/ai/ai_summary_logic.h
     luckgram/ai/ai_text_logic.cpp
     luckgram/ai/ai_text_logic.h
+    luckgram/ai/ai_advisor_logic_tests.cpp
     luckgram/ai/ai_compose_logic_tests.cpp
     luckgram/ai/ai_image_logic_tests.cpp
     luckgram/ai/ai_conversation_logic_tests.cpp
