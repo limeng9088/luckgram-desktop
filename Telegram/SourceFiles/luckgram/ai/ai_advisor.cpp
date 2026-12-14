@@ -910,14 +910,14 @@ struct Built {
 [[nodiscard]] Built BuildPanel(
 		not_null<WritingHost*> host,
 		bool column,
-		Fn<void(not_null<Ui::RpWidget*>)> close) {
+		Fn<void(not_null<Ui::RpWidget*>)> closePanel) {
 	auto panel = object_ptr<Ui::VerticalLayout>((QWidget*)nullptr);
 	const auto raw = panel.data();
 	const auto state = raw->lifetime().make_state<PanelState>();
 	state->host = base::make_weak(host.get());
 	state->column = column;
 	state->close = [=] {
-		close(raw);
+		closePanel(raw);
 	};
 	state->note = host->text();
 	state->peerId = ChatId(host);
