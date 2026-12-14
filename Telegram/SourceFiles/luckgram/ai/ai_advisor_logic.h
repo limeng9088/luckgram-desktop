@@ -20,6 +20,8 @@ inline constexpr auto kMaxNoteChars = 1000;
 inline constexpr auto kCandidates = 3;
 inline constexpr auto kMaxMemoChars = 200;
 inline constexpr auto kMaxMemos = 200;
+inline constexpr auto kMaxFieldChars = 300;
+inline constexpr auto kMaxStrategyChars = 12;
 
 inline constexpr auto kMenuOrder = 5;
 
@@ -53,24 +55,60 @@ struct Memory {
 	int maxChars,
 	const Memory &memory = Memory());
 
+struct Reply {
+	QString text;
+	QString why;
+	QString cost;
+
+	friend inline bool operator==(const Reply &a, const Reply &b) {
+		return (a.text == b.text) && (a.why == b.why) && (a.cost == b.cost);
+	}
+};
+
 struct Advice {
 	QString alert;
-	QString read;
-	QStringList replies;
-	QString next;
+	QString intent;
+	int confidence = -1; // 0..100, the model's own estimate; -1 = none.
+	QString basis;
+	QString strategy;
+	QString advice;
+	QString feeling;
+	QStringList facts;
+	QStringList guesses;
+	QStringList unknowns;
+	QString stop;
+	std::vector<Reply> replies;
 	QString memo;
 
 	friend inline bool operator==(const Advice &a, const Advice &b) {
 		return (a.alert == b.alert)
-			&& (a.read == b.read)
+			&& (a.intent == b.intent)
+			&& (a.confidence == b.confidence)
+			&& (a.basis == b.basis)
+			&& (a.strategy == b.strategy)
+			&& (a.advice == b.advice)
+			&& (a.feeling == b.feeling)
+			&& (a.facts == b.facts)
+			&& (a.guesses == b.guesses)
+			&& (a.unknowns == b.unknowns)
+			&& (a.stop == b.stop)
 			&& (a.replies == b.replies)
-			&& (a.next == b.next)
 			&& (a.memo == b.memo);
 	}
 };
 
+// The whole answer is one JSON object; other text becomes the advice.
 [[nodiscard]] Advice Parse(const QString &text);
 
+// "更像我一点": the same analysis, the replies written again in my voice.
+[[nodiscard]] QString RewriteRequest(
+	const std::vector<Line> &lines,
+	const QString &me,
+	int maxChars,
+	const Advice &accepted);
+[[nodiscard]] std::vector<Reply> ParseReplies(const QString &text);
+
+[[nodiscard]] bool HasDetails(const Advice &advice);
 [[nodiscard]] QString Describe(const Advice &advice);
 
 struct Memo {
