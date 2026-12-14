@@ -15,6 +15,8 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/view/history_view_element.h"
+#include "base/flat_set.h"
+#include "base/weak_ptr.h"
 #include "luckgram/ai/ai_advisor_logic.h"
 #include "luckgram/ai/ai_advisor_skill.h"
 #include "luckgram/ai/ai_compose_logic.h"
@@ -29,6 +31,10 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "window/section_memento.h"
+#include "window/section_widget.h"
+#include "window/window_adaptive.h"
+#include "window/window_session_controller.h"
 #include "ui/painter.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/fields/input_field.h"
@@ -184,6 +190,11 @@ struct PanelState {
 	Api::RequestPtr request;
 	TextWithTags note;
 	qint64 peerId = 0;
+	base::weak_ptr<WritingHost> host; // May die before a side column.
+	Fn<void()> close;
+	Fn<void()> resized;
+	int fillHeight = 0; // The side column: the body takes what is left.
+	bool column = false;
 	Ui::RpWidget *panel = nullptr;
 	Ui::RpWidget *scrollWrap = nullptr;
 	Ui::ScrollArea *scroll = nullptr;
@@ -218,7 +229,9 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state);
 // The click that asks for it may come from a widget Render() deletes.
 void RenderLater(not_null<WritingHost*> host, not_null<PanelState*> state) {
 	crl::on_main(state->panel, [=] {
-		Render(host, state);
+		if (state->host.get()) {
+			Render(host, state);
+		}
 	});
 }
 
@@ -282,6 +295,7 @@ void AddSection(
 // A row of text links. They are created after the panel is shown, so each
 // one is shown explicitly.
 Ui::RpWidget *AddLinks(
+		not_null<PanelState*> state,
 		not_null<Ui::VerticalLayout*> to,
 		const QMargins &margins,
 		std::vector<Link> links) {
@@ -290,7 +304,11 @@ Ui::RpWidget *AddLinks(
 	auto buttons = std::vector<not_null<Ui::LinkButton*>>();
 	for (auto &link : links) {
 		const auto button = Ui::CreateChild<Ui::LinkButton>(row, link.text);
-		button->setClickedCallback(std::move(link.callback));
+		button->setClickedCallback([=, callback = std::move(link.callback)] {
+			if (state->host.get()) {
+				callback();
+			}
+		});
 		button->show();
 		buttons.push_back(button);
 	}
@@ -312,6 +330,7 @@ void AddBodyLinks(
 		std::vector<Link> links) {
 	const auto padding = st::historySendPadding;
 	state->blocks.push_back(AddLinks(
+		state,
 		state->body,
 		QMargins(2 * padding, padding / 2, 2 * padding, 0),
 		std::move(links)));
@@ -371,13 +390,17 @@ void AddReply(
 			}
 			// My own click on this one reply sends it, like the Send
 			// button. Sending clears the field: my own text comes back.
-			const auto panel = state->panel;
 			const auto mine = state->note;
+			const auto close = state->column ? Fn<void()>() : state->close;
 			host->send({ text }, false);
 			if (!mine.text.isEmpty()) {
 				host->setText(mine, false);
 			}
-			host->hidePanel(panel);
+			if (close) {
+				close();
+			} else {
+				host->show()->showToast(Tr("已发送", "Sent"));
+			}
 		} });
 	}
 	links.push_back({ Tr("填入输入框", "Use this"), [=] {
@@ -405,6 +428,7 @@ void AddReply(
 		});
 	}
 	AddLinks(
+		state,
 		card,
 		QMargins(padding, padding / 2, padding, padding),
 		std::move(links));
@@ -524,7 +548,9 @@ void RenderPortrait(
 			save();
 			state->page = Page::Advice;
 			crl::on_main(state->panel, [=] {
-				Generate(host, state);
+				if (state->host.get()) {
+					Generate(host, state);
+				}
 			});
 		} },
 		{ Tr("返回", "Back"), [=] {
@@ -543,6 +569,10 @@ void RenderPortrait(
 			RenderLater(host, state);
 		} });
 	}
+	links.push_back({ Tr("开源许可", "Licence"), [=] {
+		state->page = Page::License;
+		RenderLater(host, state);
+	} });
 	AddBodyLinks(state, std::move(links));
 	if (!MemoryEnabled()) {
 		AddLabel(
@@ -685,22 +715,6 @@ void RenderAdvice(
 				padding);
 		}
 	}
-	AddLabel(
-		state,
-		Tr(
-			"AI 生成，可能有误。只有你点「发送」或自己发出去才会发，不会自动发送。"
-			"按开源技能「狗头军师」（MIT）工作。",
-			"AI generated, may be wrong. Nothing is sent unless you press "
-			"Send or send it yourself. Works by the open-source skill "
-			"goutoujunshi (MIT)."),
-		st::luckgramAiSubTextLabel,
-		padding);
-	AddBodyLinks(state, {
-		{ Tr("狗头军师的开源许可", "The skill's licence"), [=] {
-			state->page = Page::License;
-			RenderLater(host, state);
-		} },
-	});
 }
 
 // The skill's copyright and permission notice, as MIT asks.
@@ -720,7 +734,7 @@ void RenderLicense(
 		padding);
 	AddBodyLinks(state, {
 		{ Tr("返回", "Back"), [=] {
-			state->page = Page::Advice;
+			state->page = Page::Portrait;
 			RenderLater(host, state);
 		} },
 	});
@@ -795,6 +809,9 @@ void Analyse(not_null<WritingHost*> host, not_null<PanelState*> state) {
 			BackgroundOf(state),
 			state->references)),
 		crl::guard(panel, [=](QString, QString soFar) {
+			if (!state->host.get()) {
+				return;
+			}
 			const auto status = Tr("正在按狗头军师分析…已写 ", "Analysing… ")
 				+ QString::number((soFar.size() / 50) * 50)
 				+ Tr(" 字", " characters");
@@ -805,6 +822,9 @@ void Analyse(not_null<WritingHost*> host, not_null<PanelState*> state) {
 		}),
 		crl::guard(panel, [=](QString text) {
 			state->request = nullptr;
+			if (!state->host.get()) {
+				return;
+			}
 			state->advice = Advisor::Parse(text);
 			state->status = (state->advice == Advisor::Advice())
 				? Tr("没有得到建议，请重新分析", "No advice. Please try again")
@@ -822,7 +842,11 @@ void Analyse(not_null<WritingHost*> host, not_null<PanelState*> state) {
 			Render(host, state);
 		}),
 		crl::guard(panel, [=](Api::Error error) {
-			Fail(host, state, Api::ErrorText(error.code));
+			if (state->host.get()) {
+				Fail(host, state, Api::ErrorText(error.code));
+			} else {
+				state->request = nullptr;
+			}
 		}));
 	Render(host, state);
 }
@@ -834,7 +858,7 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
 	}
 	const auto history = host->history();
 	if (!history || ChatId(host) != state->peerId) {
-		host->hidePanel(state->panel);
+		state->close();
 		return;
 	}
 	state->advice = Advisor::Advice();
@@ -859,19 +883,42 @@ void Generate(not_null<WritingHost*> host, not_null<PanelState*> state) {
 		}),
 		crl::guard(panel, [=](QString text) {
 			state->request = nullptr;
+			if (!state->host.get()) {
+				return;
+			}
 			state->references = Advisor::ParseRoute(text);
 			Analyse(host, state);
 		}),
 		crl::guard(panel, [=](Api::Error error) {
-			Fail(host, state, Api::ErrorText(error.code));
+			if (state->host.get()) {
+				Fail(host, state, Api::ErrorText(error.code));
+			} else {
+				state->request = nullptr;
+			}
 		}));
 	Render(host, state);
 }
 
-void ShowPanel(not_null<WritingHost*> host) {
+struct Built {
+	object_ptr<Ui::VerticalLayout> widget;
+	not_null<PanelState*> state;
+	Fn<void(int)> setHeight; // The side column gives the whole height.
+};
+
+// The same content above the field (it sizes itself) and in the side column
+// (it takes the column's height).
+[[nodiscard]] Built BuildPanel(
+		not_null<WritingHost*> host,
+		bool column,
+		Fn<void(not_null<Ui::RpWidget*>)> close) {
 	auto panel = object_ptr<Ui::VerticalLayout>((QWidget*)nullptr);
 	const auto raw = panel.data();
 	const auto state = raw->lifetime().make_state<PanelState>();
+	state->host = base::make_weak(host.get());
+	state->column = column;
+	state->close = [=] {
+		close(raw);
+	};
 	state->note = host->text();
 	state->peerId = ChatId(host);
 	state->panel = raw;
@@ -888,7 +935,9 @@ void ShowPanel(not_null<WritingHost*> host) {
 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
 		auto p = QPainter(raw);
 		p.fillRect(clip, st::historyComposeAreaBg);
-		p.fillRect(0, 0, raw->width(), st::lineWidth, st::shadowFg);
+		if (!column) {
+			p.fillRect(0, 0, raw->width(), st::lineWidth, st::shadowFg);
+		}
 	}, raw->lifetime());
 
 	const auto padding = st::historySendPadding;
@@ -925,11 +974,16 @@ void ShowPanel(not_null<WritingHost*> host) {
 		st::defaultSolidScroll);
 	state->body = state->scroll->setOwnedWidget(
 		object_ptr<Ui::VerticalLayout>(state->scroll));
-	state->body->heightValue() | rpl::on_next([=](int height) {
+	state->resized = [=] {
 		const auto max = style::ConvertScale(kMaxBodyHeight);
-		const auto shown = std::min(height, max);
+		const auto shown = (state->fillHeight > 0)
+			? state->fillHeight
+			: std::min(state->body->height(), max);
 		state->scrollWrap->resize(state->scrollWrap->width(), shown);
 		state->scroll->resize(state->scrollWrap->width(), shown);
+	};
+	state->body->heightValue() | rpl::on_next([=] {
+		state->resized();
 	}, state->body->lifetime());
 	state->scrollWrap->widthValue() | rpl::on_next([=](int width) {
 		state->scroll->resize(width, state->scrollWrap->height());
@@ -958,7 +1012,7 @@ void ShowPanel(not_null<WritingHost*> host) {
 	}, footer->lifetime());
 
 	state->undo->setClickedCallback([=] {
-		if (ChatId(host) != state->peerId) {
+		if (!state->host.get() || ChatId(host) != state->peerId) {
 			return;
 		}
 		host->undo();
@@ -966,6 +1020,10 @@ void ShowPanel(not_null<WritingHost*> host) {
 		state->undo->hide();
 	});
 	state->again->setClickedCallback([=] {
+		if (!state->host.get()) {
+			state->close();
+			return;
+		}
 		// What I wrote in the field since is my note for this round,
 		// unless it is a reply I filled in from here.
 		if (!state->picked && ChatId(host) == state->peerId) {
@@ -974,20 +1032,209 @@ void ShowPanel(not_null<WritingHost*> host) {
 		Generate(host, state);
 	});
 	state->profile->setClickedCallback([=] {
-		state->page = Page::Portrait;
-		Render(host, state);
+		if (state->host.get()) {
+			state->page = Page::Portrait;
+			Render(host, state);
+		}
 	});
 	close->setClickedCallback([=] {
-		host->hidePanel(raw);
+		state->close();
 	});
 
-	host->showPanel(std::move(panel));
-	// Tall: the latest messages stay visible above it where the host can.
-	Luckgram::Compose::ReservePanelSpace(raw);
-	Generate(host, state);
+	const auto headerHeight = header->height();
+	const auto footerHeight = footer->height();
+	auto setHeight = [=](int height) {
+		state->fillHeight = std::max(
+			height - headerHeight - footerHeight,
+			st::historyReplyHeight);
+		state->resized();
+	};
+	return { std::move(panel), state, std::move(setHeight) };
 }
 
+[[nodiscard]] auto &ColumnsWanted() {
+	static auto result = base::flat_set<const Window::SessionController*>();
+	return result;
+}
+
+// After the click that asks for it: it destroys the column.
+void CloseColumn(not_null<Window::SessionController*> controller, bool other) {
+	crl::on_main(controller.get(), [=] {
+		if (!ColumnsWanted().contains(controller.get())) {
+			return;
+		}
+		const auto peer = controller->activeChatCurrent().peer();
+		if (other && peer) {
+			// The info column was there before us: it comes back.
+			ColumnsWanted().remove(controller.get());
+			controller->showPeerInfo(
+				peer,
+				Window::SectionShow().withThirdColumn());
+		} else {
+			// Shrinks the window back while the layout is still ours.
+			controller->closeThirdSection();
+			ColumnsWanted().remove(controller.get());
+			controller->updateColumnLayout();
+		}
+	});
+}
+
+// The advisor as the window's third column, like the info column: the chat
+// stays whole beside it.
+class ColumnSection final : public Window::SectionWidget {
+public:
+	ColumnSection(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller,
+		base::weak_ptr<WritingHost> host,
+		bool other);
+	~ColumnSection();
+
+	bool showInternal(
+			not_null<Window::SectionMemento*> memento,
+			const Window::SectionShow &params) override {
+		return false;
+	}
+	bool forceAnimateBack() const override {
+		return true;
+	}
+	bool floatPlayerHandleWheelEvent(QEvent *e) override {
+		return false;
+	}
+	QRect floatPlayerAvailableRect() override {
+		return QRect(mapToGlobal(QPoint()), size());
+	}
+
+protected:
+	void resizeEvent(QResizeEvent *e) override;
+
+private:
+	QPointer<Ui::VerticalLayout> _content;
+	Fn<void(int)> _setHeight;
+
+};
+
+class ColumnMemento final : public Window::SectionMemento {
+public:
+	ColumnMemento(base::weak_ptr<WritingHost> host, bool other)
+	: _host(std::move(host))
+	, _other(other) {
+	}
+
+	object_ptr<Window::SectionWidget> createWidget(
+			QWidget *parent,
+			not_null<Window::SessionController*> controller,
+			Window::Column column,
+			const QRect &geometry) override {
+		auto result = object_ptr<ColumnSection>(
+			parent,
+			controller,
+			_host,
+			_other);
+		result->setGeometry(geometry);
+		return result;
+	}
+
+private:
+	const base::weak_ptr<WritingHost> _host;
+	const bool _other = false;
+
+};
+
+ColumnSection::ColumnSection(
+	QWidget *parent,
+	not_null<Window::SessionController*> controller,
+	base::weak_ptr<WritingHost> host,
+	bool other)
+: Window::SectionWidget(parent, controller) {
+	const auto close = [=] {
+		CloseColumn(controller, other);
+	};
+	if (const auto strong = host.get()) {
+		auto built = BuildPanel(strong, true, [=](not_null<Ui::RpWidget*>) {
+			close();
+		});
+		_content = built.widget.release();
+		_content->setParent(this);
+		_content->show();
+		_setHeight = std::move(built.setHeight);
+		Generate(strong, built.state);
+	}
+	// It is about one chat: another one closes it.
+	controller->activeChatChanges() | rpl::on_next([=] {
+		close();
+	}, lifetime());
+}
+
+ColumnSection::~ColumnSection() {
+	// Replaced by the info column, or the window got narrow.
+	const auto raw = controller().get();
+	if (ColumnsWanted().contains(raw)) {
+		ColumnsWanted().remove(raw);
+		crl::on_main(raw, [=] {
+			raw->updateColumnLayout();
+		});
+	}
+}
+
+void ColumnSection::resizeEvent(QResizeEvent *e) {
+	if (const auto content = _content.data()) {
+		content->resizeToWidth(width());
+		content->moveToLeft(0, 0);
+		if (_setHeight) {
+			_setHeight(height());
+		}
+	}
+}
+
+// False when the window can not have a third column.
+[[nodiscard]] bool ShowColumn(not_null<WritingHost*> host) {
+	const auto controller = host->show()->resolveWindow();
+	if (!controller || !controller->canShowThirdSection()) {
+		return false;
+	}
+	const auto raw = controller;
+	const auto other = raw->adaptive().isThreeColumn();
+	ColumnsWanted().emplace(raw);
+	if (!raw->adaptive().isThreeColumn()) {
+		raw->resizeForThirdSection();
+		raw->updateColumnLayout();
+	}
+	if (!raw->adaptive().isThreeColumn()) {
+		ColumnsWanted().remove(raw);
+		raw->updateColumnLayout();
+		return false;
+	}
+	raw->showSection(
+		std::make_shared<ColumnMemento>(base::make_weak(host.get()), other),
+		Window::SectionShow().withThirdColumn());
+	return true;
+}
+
+void ShowPanel(not_null<WritingHost*> host) {
+	// Beside the chat when the window can; above the field otherwise.
+	if (ShowColumn(host)) {
+		return;
+	}
+	const auto weak = base::make_weak(host.get());
+	auto built = BuildPanel(host, false, [=](not_null<Ui::RpWidget*> raw) {
+		if (const auto strong = weak.get()) {
+			strong->hidePanel(raw);
+		}
+	});
+	const auto raw = built.widget.data();
+	host->showPanel(std::move(built.widget));
+	// Tall: the latest messages stay visible above it where the host can.
+	Luckgram::Compose::ReservePanelSpace(raw);
+	Generate(host, built.state);
+}
+
+
 } // namespace
+
+bool AdvisorColumnWanted(const Window::SessionController *controller) {
+	return ColumnsWanted().contains(controller);
+}
 
 void AdvisorMemoryToggled(bool enabled) {
 	if (enabled
