@@ -88,6 +88,8 @@ PRIVATE
     luckgram/luckgram_api.h
     luckgram/luckgram_compose_panel.cpp
     luckgram/luckgram_compose_panel.h
+    luckgram/cicy/luckgram_cicy.cpp
+    luckgram/cicy/luckgram_cicy.h
     luckgram/luckgram_compose_slots.cpp
     luckgram/luckgram_compose_slots.h
     luckgram/luckgram_features.cpp
