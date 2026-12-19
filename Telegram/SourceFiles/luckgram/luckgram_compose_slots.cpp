@@ -7,6 +7,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 
 #include "base/unique_qptr.h"
 #include "luckgram/ai/ai_writing.h"
+#include "luckgram/cicy/luckgram_cicy.h"
 #include "luckgram/quickreplies/quick_replies.h"
 #include "luckgram/transcribe/luckgram_dictation.h"
 #include "luckgram/translate/translate_out.h"
@@ -37,6 +38,7 @@ struct Factory {
 		{ Luckgram::Translate::CreateSendSlot, 4 }, // D6: translation.
 		{ Luckgram::Transcribe::CreateDictationSlot, 2 }, // D6: voice.
 		{ Luckgram::QuickReplies::CreateSlot, 1 }, // D6: quick replies.
+		{ Luckgram::Cicy::CreateSlot, 5 }, // Spec 34: CiCy.
 	};
 }
 
