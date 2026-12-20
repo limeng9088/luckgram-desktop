@@ -254,27 +254,4 @@ void Open(not_null<Main::Session*> session) {
 	current = std::make_unique<Instance>(session);
 }
 
-Compose::Slot CreateSlot(const Compose::SlotContext &context) {
-	auto button = object_ptr<Ui::IconButton>(
-		context.parent,
-		st::historyLuckgramCicy);
-	const auto show = context.show;
-	const auto open = [=] {
-		if (show && Enabled()) {
-			Open(&show->session());
-		}
-	};
-	button->setClickedCallback(open);
-	return {
-		.widget = std::move(button),
-		.wanted = Settings::EnabledValue(QString::fromLatin1(kFeature)),
-		// Last of the Luckgram items in the 「+」 menu, as on mobile.
-		.plus = [=](not_null<Ui::DropdownMenu*> menu) {
-			if (Enabled()) {
-				menu->addAction(u"CiCy"_q, open, &st::menuIconBot);
-			}
-		},
-	};
-}
-
 } // namespace Luckgram::Cicy

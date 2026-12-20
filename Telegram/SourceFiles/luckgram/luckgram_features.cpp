@@ -419,8 +419,8 @@ namespace {
 		.group = Group::AI,
 		.titleZh = "CiCy 智能体",
 		.titleEn = "CiCy agents",
-		.aboutZh = "输入框「+」菜单里的「CiCy」：登录 CiCy 后查看自己的电脑，和上面的智能体对话",
-		.aboutEn = "\"CiCy\" in the \"+\" menu of the message field: sign in to CiCy, see your computers and chat with their agents",
+		.aboutZh = "「发现」页里的「CiCy」：登录 CiCy 后查看自己的电脑，和上面的智能体对话",
+		.aboutEn = "\"CiCy\" on the Discover page: sign in to CiCy, see your computers and chat with their agents",
 		.defaultValue = false,
 	});
 

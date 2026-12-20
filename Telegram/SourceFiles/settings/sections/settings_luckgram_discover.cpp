@@ -10,6 +10,7 @@ Luckgram changes are licensed under GPL-3.0 like the upstream project.
 #include "data/data_changes.h"
 #include "data/data_location.h"
 #include "data/data_user.h"
+#include "luckgram/cicy/luckgram_cicy.h"
 #include "luckgram/discover/luckgram_nearby_state.h"
 #include "luckgram/discover/luckgram_silent_link.h"
 #include "main/main_app_config.h"
@@ -129,7 +130,22 @@ void LuckgramDiscover::rebuild() {
 				: LuckgramNearby::Id());
 		});
 	}
-	if (entries.empty()) {
+	// Spec 34: the CiCy web app, the last row.
+	const auto cicy = Luckgram::Cicy::Enabled();
+	if (cicy) {
+		AddButtonWithLabel(
+			container,
+			rpl::single(u"CiCy"_q),
+			rpl::single(Luckgram::Tr(
+				"查看自己的电脑，和上面的智能体对话",
+				"Your machines and the agents on them")),
+			st::settingsButton,
+			{ &st::menuIconBot }
+		)->addClickHandler([=] {
+			Luckgram::Cicy::Open(&_controller->session());
+		});
+	}
+	if (entries.empty() && !cicy) {
 		Ui::AddDividerText(container, rpl::single(texts.emptyText()));
 	}
 	Ui::AddSkip(container);
